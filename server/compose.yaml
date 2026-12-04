@@ -1,0 +1,16 @@
+# 로컬 개발용 PostgreSQL. 서버를 직접 실행할 때: docker compose up -d
+# 테스트는 Testcontainers가 따로 띄우므로 이 파일이 필요 없다
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: callout
+      POSTGRES_USER: callout
+      POSTGRES_PASSWORD: callout
+    ports:
+      - "5432:5432"
+    volumes:
+      - callout-pg:/var/lib/postgresql/data
+
+volumes:
+  callout-pg:
