@@ -1,0 +1,51 @@
+spring:
+  application:
+    name: callout-server
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/callout}
+    username: ${DB_USERNAME:callout}
+    password: ${DB_PASSWORD:callout}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+callout:
+  api:
+    enabled: false
+  collector:
+    enabled: false
+  dispatcher:
+    enabled: false
+
+---
+spring:
+  config:
+    activate:
+      on-profile: api
+callout:
+  api:
+    enabled: true
+
+---
+spring:
+  config:
+    activate:
+      on-profile: worker
+callout:
+  collector:
+    enabled: true
+  dispatcher:
+    enabled: true
