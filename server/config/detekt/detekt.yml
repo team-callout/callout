@@ -1,0 +1,2 @@
+# detekt 기본 설정 위에 덮어쓸 규칙만 적는다 (buildUponDefaultConfig = true)
+# 규칙을 끌 때는 이유를 주석으로 남긴다

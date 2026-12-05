@@ -13,7 +13,7 @@
 ## 결정
 
 - 앱: Flutter
-- 백엔드: Kotlin + Spring Boot
+- 백엔드: Kotlin + Spring Boot `[갱신 12/04]` Spring Boot 4.2, Kotlin 2.4, Java 25 (근거: `docs/spec/mvp-spec.md` 11장 결정 3)
 - 발송 대기열(큐): `[갱신 12/02]` PostgreSQL outbox + LISTEN/NOTIFY. 외부 메시지 큐는 쓰지 않는다 (ADR-002 D2).
 - 인프라: ECS(Fargate) + RDS PostgreSQL (2026-11-29 결정)
 - 실행 단위: `[갱신 12/02]` ECS 서비스 `api`와 `worker`(수집기 + 발송기) 두 개. worker는 1개만 실행하고, 겹쳐 떠도 정합성은 N2·N4로 보장한다. 측정 기준을 넘으면 collector와 dispatcher로 나눈다 (ADR-002 D4).
@@ -83,3 +83,4 @@ iOS는 Apple Developer Program(연 $99), Mac 또는 macOS CI 빌드, Firebase에
 | 2026-12-02 | ECS 이유 1 | 롤링 배포로 대회 중 배포 가능 | api만 해당, worker는 대회 중 배포 금지 | ADR-002 D4 |
 | 2026-12-02 | ESPN 조회 수치 | 10초 간격, 시간당 360회 | 5초 간격, 시간당 720회 | PRD N5 |
 | 2026-12-02 | iOS | Android를 먼저 출시하고 iOS는 뒤따라간다 | iOS도 MVP에 포함 | 2026-12-02 팀 결정 |
+| 2026-12-04 | 백엔드 버전 | (버전 미기재) | Spring Boot 4.2, Kotlin 2.4, Java 25 | MVP 스펙 11장 결정 3 (가상 스레드 pinning 해결, JEP 491) |
