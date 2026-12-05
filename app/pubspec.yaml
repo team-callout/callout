@@ -1,0 +1,21 @@
+name: callout
+description: 콜아웃 — 구독한 UFC 선수의 경기 직전에 알려 주는 앱 (백엔드 없는 목 데이터 버전)
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.4.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shared_preferences: ^2.3.2
+  flutter_secure_storage: ^9.2.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

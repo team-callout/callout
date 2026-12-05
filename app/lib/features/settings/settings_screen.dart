@@ -1,0 +1,214 @@
+import 'package:flutter/material.dart';
+
+import '../../core/app_scope.dart';
+import '../../core/router.dart';
+import '../../core/theme.dart';
+import '../../models/alert_type.dart';
+import '../../widgets/common.dart';
+
+/// 08 설정 (+ 백엔드 없이 확인하기 위한 개발용 도구)
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    return SafeArea(
+      bottom: false,
+      child: ListenableBuilder(
+        listenable:
+            Listenable.merge([s.settings, s.push, s.outbox, s.backend]),
+        builder: (context, _) {
+          final st = s.settings;
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+            children: [
+              const Text('설정', style: AppText.h1),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                decoration: BoxDecoration(
+                  border: Border.all(color: AppColors.line),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('알림 권한',
+                              style: TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w700)),
+                          Text('꺼져 있으면 아무 알림도 받을 수 없어요',
+                              style: AppText.small),
+                        ],
+                      ),
+                    ),
+                    Text(st.notificationsEnabled ? '켜짐' : '꺼짐',
+                        style: AppText.caption),
+                    Switch(
+                      value: st.notificationsEnabled,
+                      activeColor: Colors.white,
+                      activeTrackColor: AppColors.ink,
+                      onChanged: (v) => v
+                          ? s.push.requestPermission()
+                          : st.setNotificationsEnabled(false),
+                    ),
+                  ],
+                ),
+              ),
+              const SectionTitle('새로 구독할 때 기본으로 켤 알림'),
+              for (final t in AlertType.values)
+                CheckboxListTile(
+                  value: st.defaultAlerts.contains(t),
+                  onChanged: (_) => st.toggleDefault(t),
+                  title: Text(t.label, style: const TextStyle(fontSize: 15)),
+                  activeColor: AppColors.ink,
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                ),
+              const Text("기본값 '앞 경기 끝남'만 켜기는 킥오프에서 확정 예정",
+                  style: AppText.small),
+              const SectionTitle('그 밖의 알림'),
+              SwitchListTile(
+                value: st.dailySchedule,
+                onChanged: st.setDailySchedule,
+                activeColor: Colors.white,
+                activeTrackColor: AppColors.ink,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('대회 당일 일정 알림',
+                    style: TextStyle(fontSize: 15)),
+                subtitle: const Text('구독 선수가 나오는 날 아침에 (시각 미정)',
+                    style: AppText.small),
+              ),
+              const SectionTitle('정보'),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('개인정보처리방침'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('개인정보처리방침'),
+                    content: const Text(
+                        '콜아웃은 회원가입이 없고, 알림 발송을 위해 기기 식별자와 푸시 토큰만 저장해요.\n(정식 문서는 준비 중)'),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('닫기')),
+                    ],
+                  ),
+                ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('오픈소스 라이선스'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showLicensePage(
+                    context: context,
+                    applicationName: '콜아웃',
+                    applicationVersion: '0.1.0'),
+              ),
+              const SizedBox(height: 4),
+              const Text('경기 정보는 공개 데이터를 기반으로 하며 실제와 수십 초 차이가 날 수 있어요',
+                  style: AppText.small),
+              const SectionTitle('개발용 도구 (목 데이터)'),
+              _DevTools(services: s),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _DevTools extends StatelessWidget {
+  const _DevTools({required this.services});
+  final AppServices services;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = services;
+    final seconds = s.backend.interval?.inSeconds ?? 0;
+    final mock = s.mockApi;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      decoration: BoxDecoration(
+        color: AppColors.softer,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('라이브 대회 진행 속도', style: AppText.caption),
+          const SizedBox(height: 8),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('멈춤')),
+              ButtonSegment(value: 6, label: Text('보통')),
+              ButtonSegment(value: 2, label: Text('빠르게')),
+            ],
+            selected: {seconds == 0 ? 0 : (seconds <= 2 ? 2 : 6)},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) {
+              final n = v.first;
+              s.backend.interval = n == 0 ? null : Duration(seconds: n);
+            },
+          ),
+          _tile(Icons.skip_next, '한 단계 진행', '입장 → 1라운드 → … → 종료',
+              s.backend.tick),
+          _tile(Icons.notifications, '테스트 푸시 보내기', '배너를 누르면 대회 카드로 이동',
+              s.push.sendTest),
+          _tile(Icons.inbox, '받은 알림 (${s.push.tray.length})',
+              '같은 경기·같은 단계는 덮어써서 한 건만',
+              () => Navigator.pushNamed(context, Routes.notifications)),
+          _tile(
+            Icons.sync,
+            '서버 전송 대기: ${s.outbox.pendingCount}건',
+            s.outbox.lastError == null
+                ? '구독 변경은 이벤트 큐로 보내요'
+                : '마지막 오류: ${s.outbox.lastError}',
+            s.outbox.flush,
+          ),
+          if (mock != null)
+            StatefulBuilder(
+              builder: (context, setLocal) => SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                activeColor: Colors.white,
+                activeTrackColor: AppColors.ink,
+                title: const Text('구독 API 실패 흉내 (50%)'),
+                subtitle: const Text('이벤트 큐 재시도 확인용', style: AppText.small),
+                value: mock.subscriptionFailureRate > 0,
+                onChanged: (v) =>
+                    setLocal(() => mock.subscriptionFailureRate = v ? 0.5 : 0),
+              ),
+            ),
+          _tile(Icons.restart_alt, '라이브 대회 처음부터', '목 데이터를 초기 상태로', () {
+            s.backend.reset();
+            s.events.invalidate();
+            s.push.clearTray();
+          }),
+          _tile(Icons.replay, '첫 실행 화면 다시 보기', '구독·설정은 유지', () async {
+            final nav = Navigator.of(context);
+            await s.settings.setOnboarded(false);
+            nav.pushNamedAndRemoveUntil(Routes.onboarding, (_) => false);
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _tile(IconData icon, String title, String subtitle, VoidCallback onTap) =>
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        leading: Icon(icon, color: AppColors.ink),
+        title: Text(title, style: const TextStyle(fontSize: 14)),
+        subtitle: Text(subtitle, style: AppText.small),
+        onTap: onTap,
+      );
+}
