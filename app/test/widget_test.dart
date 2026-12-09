@@ -19,17 +19,17 @@ void main() {
 
   test('라이브 대회는 tick마다 진행되다가 끝난다', () async {
     final backend = MockBackend(random: Random(1));
-    final got = <BoutTransition>[];
-    final sub = backend.transitions.listen(got.add);
+    final transitions = <BoutTransition>[];
+    final listening = backend.transitions.listen(transitions.add);
 
     for (var i = 0; i < 300; i++) {
       backend.tick();
     }
     await Future<void>.delayed(Duration.zero);
 
-    expect(got, isNotEmpty);
+    expect(transitions, isNotEmpty);
     expect(backend.eventById('e1')!.statusCode, 'final');
-    await sub.cancel();
+    await listening.cancel();
     backend.dispose();
   });
 
@@ -37,10 +37,10 @@ void main() {
     final backend = MockBackend(random: Random(3));
     final api = MockApiClient(backend, latency: Duration.zero);
     final json = await api.get('/v1/events/e1');
-    final e = UfcEvent.fromJson(json);
-    expect(e.status, EventStatus.live);
-    expect(e.bouts, hasLength(9));
-    expect(e.current?.status, BoutStatus.live);
+    final event = UfcEvent.fromJson(json);
+    expect(event.status, EventStatus.live);
+    expect(event.bouts, hasLength(9));
+    expect(event.current?.status, BoutStatus.live);
     backend.dispose();
   });
 
@@ -73,8 +73,9 @@ void main() {
     }
     await Future<void>.delayed(Duration.zero);
 
-    final hits = banners.where(
-        (m) => m.boutId == target.id && m.id == PushIds.prevBoutEnded);
+    final hits = banners.where((message) =>
+        message.boutId == target.id &&
+        message.slot == PushSlots.prevBoutEnded);
     expect(hits, hasLength(1));
     expect(api.serverSubscriptions[target.red.id], ['prev_bout_ended']);
   });

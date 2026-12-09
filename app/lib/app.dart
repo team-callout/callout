@@ -14,21 +14,22 @@ class CalloutApp extends StatefulWidget {
 }
 
 class _CalloutAppState extends State<CalloutApp> {
-  late final AppServices _s = AppScope.of(context);
+  late final AppServices _services = AppScope.of(context);
 
   @override
   void initState() {
     super.initState();
-    _s.push.onOpen = _openFromPush;
+    _services.push.onOpen = _openCardFromPush;
   }
 
   /// 알림 탭 → 해당 대회 카드로 이동 (해당 경기 강조)
-  void _openFromPush(PushMessage m) {
-    final nav = rootNavigatorKey.currentState;
-    if (nav == null) return;
-    if (!_s.settings.onboarded) return; // 첫 실행 중에는 이동하지 않음
-    nav.pushNamed(Routes.card,
-        arguments: CardArgs(eventId: m.eventId, highlightBoutId: m.boutId));
+  void _openCardFromPush(PushMessage message) {
+    final navigator = rootNavigatorKey.currentState;
+    if (navigator == null) return;
+    if (!_services.settings.onboarded) return; // 첫 실행 중에는 이동하지 않음
+    navigator.pushNamed(Routes.card,
+        arguments: CardArgs(
+            eventId: message.eventId, highlightBoutId: message.boutId));
   }
 
   @override
@@ -38,11 +39,11 @@ class _CalloutAppState extends State<CalloutApp> {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       navigatorKey: rootNavigatorKey,
-      initialRoute: _s.settings.onboarded ? Routes.home : Routes.onboarding,
+      initialRoute: _services.settings.onboarded ? Routes.home : Routes.onboarding,
       onGenerateRoute: AppRouter.onGenerateRoute,
       onGenerateInitialRoutes: AppRouter.initialRoutes,
       builder: (context, child) => PushBannerHost(
-        push: _s.push,
+        push: _services.push,
         child: child ?? const SizedBox.shrink(),
       ),
     );

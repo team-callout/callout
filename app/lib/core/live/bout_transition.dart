@@ -26,22 +26,18 @@ class BoutRef {
 class BoutTransition {
   const BoutTransition({
     required this.eventId,
-    required this.eventName,
     required this.stage,
     required this.bout,
-    required this.at,
-    this.next,
+    this.nextBout,
     this.walkoutSkipped = false,
   });
 
   final String eventId;
-  final String eventName;
   final BoutStage stage;
   final BoutRef bout;
-  final DateTime at;
 
   /// [BoutStage.boutEnded]일 때 바로 다음 경기 ("앞 경기 끝남" 대상)
-  final BoutRef? next;
+  final BoutRef? nextBout;
 
   /// 폴링 사이에 워크아웃 단계를 놓쳐 scheduled → live로 바로 넘어간 경우
   final bool walkoutSkipped;

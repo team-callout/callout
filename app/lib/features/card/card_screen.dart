@@ -25,34 +25,42 @@ class CardScreen extends StatefulWidget {
 }
 
 class _CardScreenState extends State<CardScreen> {
-  late final AppServices _s = AppScope.of(context);
+  /// 진행 중인 대회를 보는 동안 진행 상황을 다시 받는 간격
+  static const _liveRefreshInterval = Duration(seconds: 3);
+
+  /// 끝난 경기가 이만큼 이어지면 첫 경기만 보이고 나머지는 접는다
+  static const _collapseMinRun = 3;
+
+  late final AppServices _services = AppScope.of(context);
   UfcEvent? _event;
   Object? _error;
-  Timer? _poll;
-  final Set<BoutSegment> _expanded = {};
+  Timer? _liveRefreshTimer;
+
+  /// 접힌 끝난 경기를 펼친 구간
+  final Set<BoutSegment> _expandedSegments = {};
 
   @override
   void initState() {
     super.initState();
-    _event = _s.events.peekDetail(widget.eventId);
+    _event = _services.events.peekDetail(widget.eventId);
     _load();
-    _poll = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (_event?.status == EventStatus.live) _load(force: true);
+    _liveRefreshTimer = Timer.periodic(_liveRefreshInterval, (_) {
+      if (_event?.isLive ?? false) _load(force: true);
     });
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _liveRefreshTimer?.cancel();
     super.dispose();
   }
 
   Future<void> _load({bool force = false}) async {
     try {
-      final e = await _s.events.detail(widget.eventId, force: force);
+      final event = await _services.events.detail(widget.eventId, force: force);
       if (!mounted) return;
       setState(() {
-        _event = e;
+        _event = event;
         _error = null;
       });
     } catch (e) {
@@ -63,50 +71,44 @@ class _CardScreenState extends State<CardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final e = _event;
+    final event = _event;
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: e == null
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(8, 4, 20, 0),
-                    child: BackLink(label: '대회 일정'),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: _error != null
-                          ? ErrorRetry(onRetry: () => _load(force: true))
-                          : const CircularProgressIndicator(
-                              color: AppColors.ink),
-                    ),
-                  ),
-                ],
+        child: event == null
+            ? LoadingPageBody(
+                backLabel: _backLabel,
+                error: _error,
+                onRetry: () => _load(force: true),
               )
             : ListenableBuilder(
-                listenable:
-                    Listenable.merge([_s.subscriptions, _s.settings]),
-                builder: (context, _) => _content(e),
+                listenable: Listenable.merge(
+                    [_services.subscriptions, _services.settings]),
+                builder: (context, _) => _eventContent(event),
               ),
       ),
     );
   }
 
-  Widget _content(UfcEvent e) {
+  static const _backLabel = '대회 일정';
+
+  /// 처음 열 탭: 강조할 경기 → 지금 경기 → 메인 카드
+  BoutSegment _initialSegment(UfcEvent event) {
+    final highlighted = event.bouts
+        .where((bout) => bout.id == widget.highlightBoutId)
+        .lastOrNull;
+    return highlighted?.segment ?? event.current?.segment ?? BoutSegment.main;
+  }
+
+  Widget _eventContent(UfcEvent event) {
     final segments = [
       BoutSegment.main,
-      if (e.bouts.any((b) => b.segment == BoutSegment.prelim))
+      if (event.bouts.any((bout) => bout.segment == BoutSegment.prelim))
         BoutSegment.prelim,
     ];
-
-    // 처음 열 탭: 강조할 경기 → 지금 경기 → 메인 카드
-    BoutSegment initial = e.current?.segment ?? BoutSegment.main;
-    for (final b in e.bouts) {
-      if (b.id == widget.highlightBoutId) initial = b.segment;
-    }
-    final initialIndex = segments.indexOf(initial).clamp(0, segments.length - 1);
+    final initialIndex = segments
+        .indexOf(_initialSegment(event))
+        .clamp(0, segments.length - 1);
 
     return DefaultTabController(
       length: segments.length,
@@ -115,19 +117,19 @@ class _CardScreenState extends State<CardScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Padding(
-            padding: EdgeInsets.fromLTRB(8, 4, 20, 0),
-            child: BackLink(label: '대회 일정'),
+            padding: BackLink.topPadding,
+            child: BackLink(label: _backLabel),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(e.title, style: AppText.h2),
+                Text(event.title, style: AppText.h2),
                 const SizedBox(height: 8),
-                Text(e.scheduleLine, style: AppText.caption),
+                Text(event.scheduleLine, style: AppText.caption),
                 const SizedBox(height: 10),
-                _StatusBanner(event: e),
+                _StatusBanner(event: event),
               ],
             ),
           ),
@@ -142,11 +144,13 @@ class _CardScreenState extends State<CardScreen> {
             indicatorColor: AppColors.ink,
             dividerColor: AppColors.line,
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            tabs: [for (final s in segments) Tab(text: s.label)],
+            tabs: [for (final segment in segments) Tab(text: segment.label)],
           ),
           Expanded(
             child: TabBarView(
-              children: [for (final s in segments) _boutList(e, s)],
+              children: [
+                for (final segment in segments) _boutList(event, segment)
+              ],
             ),
           ),
         ],
@@ -155,56 +159,57 @@ class _CardScreenState extends State<CardScreen> {
   }
 
   /// 지금 경기 바로 다음에 열릴 경기 id ("다음 경기" 표시용)
-  String? _nextBoutId(UfcEvent e) {
-    if (e.status != EventStatus.live) return null;
-    final order = e.runningOrder;
-    final idx = order.indexWhere((b) => b.status != BoutStatus.finished);
-    if (idx < 0) return null;
-    final cur = order[idx];
-    if (cur.status == BoutStatus.scheduled) return cur.id;
-    return idx + 1 < order.length ? order[idx + 1].id : null;
+  String? _nextBoutId(UfcEvent event) {
+    if (!event.isLive) return null;
+    final order = event.runningOrder;
+    final currentIndex =
+        order.indexWhere((bout) => bout.status != BoutStatus.finished);
+    if (currentIndex < 0) return null;
+    final current = order[currentIndex];
+    if (current.status == BoutStatus.scheduled) return current.id;
+    return currentIndex + 1 < order.length ? order[currentIndex + 1].id : null;
   }
 
-  Widget _boutList(UfcEvent e, BoutSegment seg) {
-    final bouts = e.bouts.where((b) => b.segment == seg).toList()
+  Widget _boutList(UfcEvent event, BoutSegment segment) {
+    final bouts = event.bouts.where((bout) => bout.segment == segment).toList()
       ..sort((a, b) => a.order.compareTo(b.order));
-    final nextId = _nextBoutId(e);
-    final subscribed = _s.subscriptions.fighterIds;
-    final notificationsOn = _s.settings.notificationsEnabled;
+    final nextBoutId = _nextBoutId(event);
+    final subscribedIds = _services.subscriptions.fighterIds;
+    final notificationsOn = _services.settings.notificationsEnabled;
+    final canCollapse = !_expandedSegments.contains(segment);
 
-    Widget row(Bout b) => _BoutRow(
-          bout: b,
-          subscribedIds: subscribed,
-          isNext: b.id == nextId,
-          highlighted: b.id == widget.highlightBoutId,
+    Widget boutRow(Bout bout) => _BoutRow(
+          bout: bout,
+          subscribedIds: subscribedIds,
+          isNext: bout.id == nextBoutId,
+          highlighted: bout.id == widget.highlightBoutId,
           notificationsOn: notificationsOn,
-          onFighterTap: (f) =>
-              Navigator.pushNamed(context, Routes.subscribe, arguments: f.id),
+          onFighterTap: (fighter) => Navigator.pushNamed(
+              context, Routes.subscribe,
+              arguments: fighter.id),
         );
 
-    final items = <Widget>[];
-    var i = 0;
-    while (i < bouts.length) {
-      final b = bouts[i];
-      if (b.status == BoutStatus.finished && !_expanded.contains(seg)) {
-        var j = i;
-        while (j < bouts.length && bouts[j].status == BoutStatus.finished) {
-          j++;
-        }
-        // 끝난 경기가 3개 이상 이어지면 첫 경기만 보이고 나머지는 접는다
-        if (j - i >= 3) {
-          items.add(row(bouts[i]));
-          items.add(_CollapsedRow(
-            from: bouts[i + 1].order,
-            to: bouts[j - 1].order,
-            onTap: () => setState(() => _expanded.add(seg)),
-          ));
-          i = j;
-          continue;
-        }
+    final rows = <Widget>[];
+    var start = 0;
+    while (start < bouts.length) {
+      // start부터 끝난 경기가 몇 개 이어지는지
+      var end = start;
+      while (end < bouts.length && bouts[end].status == BoutStatus.finished) {
+        end++;
       }
-      items.add(row(b));
-      i++;
+      if (canCollapse && end - start >= _collapseMinRun) {
+        rows
+          ..add(boutRow(bouts[start]))
+          ..add(_CollapsedRow(
+            from: bouts[start + 1].order,
+            to: bouts[end - 1].order,
+            onTap: () => setState(() => _expandedSegments.add(segment)),
+          ));
+        start = end;
+      } else {
+        rows.add(boutRow(bouts[start]));
+        start++;
+      }
     }
 
     return RefreshIndicator(
@@ -213,7 +218,7 @@ class _CardScreenState extends State<CardScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
-          ...items,
+          ...rows,
           const SizedBox(height: 8),
           const Text('선수 이름을 누르면 구독하고 받을 알림을 고를 수 있어요. 순서는 실제 경기 순서예요.',
               style: AppText.small),
@@ -229,18 +234,15 @@ class _StatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = event.current;
-    final String text;
-    switch (event.status) {
-      case EventStatus.live:
-        text = c == null ? '진행 중' : c.describe(withClock: true);
-      case EventStatus.finished:
-        text = '모든 경기가 끝났어요';
-      case EventStatus.upcoming:
-        final d = kstDayDiff(DateTime.now(), event.mainStart);
-        text = d <= 0 ? '오늘 열려요 · 아직 시작 전이에요' : '${d}일 뒤 열려요';
-    }
-    final live = event.status == EventStatus.live;
+    final current = event.current;
+    final days = event.daysUntilMain;
+    final text = switch (event.status) {
+      EventStatus.live =>
+        current == null ? '진행 중' : current.describe(withClock: true),
+      EventStatus.finished => '모든 경기가 끝났어요',
+      EventStatus.upcoming =>
+        days <= 0 ? '오늘 열려요 · 아직 시작 전이에요' : '${days}일 뒤 열려요',
+    };
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -250,7 +252,7 @@ class _StatusBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _Dot(active: live),
+          _LiveDot(blinking: event.isLive),
           const SizedBox(width: 10),
           Expanded(
             child: Text(text,
@@ -264,22 +266,23 @@ class _StatusBanner extends StatelessWidget {
 }
 
 /// 라이브일 때 깜빡이는 점
-class _Dot extends StatefulWidget {
-  const _Dot({required this.active});
-  final bool active;
+class _LiveDot extends StatefulWidget {
+  const _LiveDot({required this.blinking});
+  final bool blinking;
 
   @override
-  State<_Dot> createState() => _DotState();
+  State<_LiveDot> createState() => _LiveDotState();
 }
 
-class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
+class _LiveDotState extends State<_LiveDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _blink = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 900))
     ..repeat(reverse: true);
 
   @override
   void dispose() {
-    _c.dispose();
+    _blink.dispose();
     super.dispose();
   }
 
@@ -289,13 +292,14 @@ class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
       width: 10,
       height: 10,
       decoration: BoxDecoration(
-        color: widget.active ? AppColors.ink : AppColors.dash,
+        color: widget.blinking ? AppColors.ink : AppColors.dash,
         shape: BoxShape.circle,
       ),
     );
-    if (!widget.active) return dot;
+    if (!widget.blinking) return dot;
     return FadeTransition(
-        opacity: Tween<double>(begin: 0.25, end: 1).animate(_c), child: dot);
+        opacity: Tween<double>(begin: 0.25, end: 1).animate(_blink),
+        child: dot);
   }
 }
 
@@ -352,33 +356,38 @@ class _BoutRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mine = bout.fighters.where((f) => subscribedIds.contains(f.id)).toList();
+    final subscribedFighters = bout.fighters
+        .where((fighter) => subscribedIds.contains(fighter.id))
+        .toList();
     final finished = bout.status == BoutStatus.finished;
     final active = bout.status.isActive;
-    final emphasize = !finished && !active && mine.isNotEmpty;
+    final walkingOut = bout.status == BoutStatus.walkout;
+
+    // 아직 안 열린 내 구독 선수 경기
+    final emphasize = !finished && !active && subscribedFighters.isNotEmpty;
 
     // 부가 설명 줄
     String? subtitle;
     if (finished) {
       subtitle = bout.result;
     } else if (active) {
-      subtitle = bout.status == BoutStatus.walkout
+      subtitle = walkingOut
           ? '선수 입장 중'
           : '${bout.round}라운드 ${clockText(bout.clockSec)}';
     } else {
       final parts = <String>[
         if (bout.isMainEvent) '메인 이벤트' else if (isNext) '다음 경기',
-        if (mine.isNotEmpty) '구독 중: ${mine.map((f) => f.nameKo).join(', ')}',
+        if (subscribedFighters.isNotEmpty)
+          '구독 중: ${subscribedFighters.map((fighter) => fighter.nameKo).join(', ')}',
       ];
       if (parts.isNotEmpty) subtitle = parts.join(' · ');
     }
 
-    final Widget trailing;
+    final Tag trailing;
     if (finished) {
       trailing = const Tag('종료');
     } else if (active) {
-      trailing = Tag(bout.status == BoutStatus.walkout ? '입장 중' : '진행 중',
-          style: TagStyle.filled);
+      trailing = Tag(walkingOut ? '입장 중' : '진행 중', style: TagStyle.filled);
     } else if (emphasize) {
       trailing = Tag(notificationsOn ? '알림 켜짐' : '알림 꺼짐',
           style: TagStyle.strong);
@@ -415,15 +424,15 @@ class _BoutRow extends StatelessWidget {
       color: finished ? AppColors.sub : AppColors.ink,
     );
 
-    Widget name(Fighter f) => InkWell(
-          onTap: () => onFighterTap(f),
+    Widget fighterName(Fighter fighter) => InkWell(
+          onTap: () => onFighterTap(fighter),
           borderRadius: BorderRadius.circular(4),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              f.nameKo,
+              fighter.nameKo,
               style: nameStyle.copyWith(
-                decoration: subscribedIds.contains(f.id)
+                decoration: subscribedIds.contains(fighter.id)
                     ? TextDecoration.underline
                     : TextDecoration.none,
               ),
@@ -432,7 +441,7 @@ class _BoutRow extends StatelessWidget {
         );
 
     return Container(
-      margin: EdgeInsets.only(bottom: boxed ? 8 : 0, top: boxed ? 8 : 0),
+      margin: EdgeInsets.symmetric(vertical: boxed ? 8 : 0),
       padding: padding,
       decoration: decoration,
       child: Row(
@@ -453,9 +462,9 @@ class _BoutRow extends StatelessWidget {
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    name(bout.red),
+                    fighterName(bout.red),
                     Text('  vs  ', style: nameStyle.copyWith(color: AppColors.sub)),
-                    name(bout.blue),
+                    fighterName(bout.blue),
                   ],
                 ),
                 if (subtitle != null)

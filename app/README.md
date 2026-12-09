@@ -42,6 +42,7 @@ lib/
     push/push_service.dart      전이 → 구독자 필터 → 알림 (정책 C 포함), (tag,id) 덮어쓰기
     push/push_banner_host.dart  포그라운드 배너 + 알림 카드
     queue/outbox_queue.dart     이벤트 큐: 디스크 저장, 같은 대상 병합, 지수 백오프 재시도
+    storage/json_list_prefs.dart  SharedPreferences에 JSON 목록 읽기·쓰기 (구독·이벤트 큐 공용)
     storage/secure_store.dart   flutter_secure_storage 래퍼 (install_id, push_token)
   data/                         EventsRepository(캐시 10초/2초), FighterRepository,
                                 SubscriptionStore, SettingsStore
@@ -79,8 +80,8 @@ OutboxQueue ◀── SubscriptionStore (로컬 먼저 반영 → 큐로 서버 
 | 할 일 | 위치 |
 |---|---|
 | W4 API 연결 | `ApiClient`를 구현한 `HttpApiClient` 작성 → `AppServices.bootstrap()`에서 `MockApiClient` 대신 주입. `X-Install-Id` 헤더에 `api.installId` |
-| W6 FCM 수신 | `PushService`: `_onTransition` 삭제, `FirebaseMessaging.onMessage`→`deliver`, `onMessageOpenedApp`/`getInitialMessage`→`open`/`handleLaunchPayload` |
-| Android (tag, id) | 서버가 data 메시지로 보내고 `flutter_local_notifications`의 `show(id, ..., payload)`에 tag=boutId, id=`PushIds` 사용 → 같은 경기·단계는 덮어쓰기 |
+| W6 FCM 수신 | `PushService`: `_onTransition` 삭제, `FirebaseMessaging.onMessage`→`deliver`, `onMessageOpenedApp`/`getInitialMessage`→`open` (앱이 꺼진 상태에서 연 알림은 data 페이로드로 `PushMessage`를 만들어 `open`) |
+| Android (tag, id) | 서버가 data 메시지로 보내고 `flutter_local_notifications`의 `show(id, ..., payload)`에 tag=boutId, id=`PushSlots` 사용 → 같은 경기·단계는 덮어쓰기 |
 | iOS NSE·키체인 공유 | NSE 타깃 추가 + App Group/Keychain Sharing 켜고 `PlatformSecureStore.keychainGroup` 설정. 서버는 `apns-collapse-id = boutId#stage` |
 | 권한 요청 | `PushService.requestPermission()` 안을 실제 권한 요청으로 |
 

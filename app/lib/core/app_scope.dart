@@ -18,9 +18,7 @@ import 'storage/secure_store.dart';
 /// 앱 전체에서 쓰는 서비스 묶음 (간단한 DI 컨테이너).
 class AppServices {
   AppServices({
-    required this.secureStore,
     required this.backend,
-    required this.api,
     required this.mockApi,
     required this.events,
     required this.fighters,
@@ -30,9 +28,7 @@ class AppServices {
     required this.push,
   });
 
-  final SecureStore secureStore;
   final MockBackend backend;
-  final ApiClient api;
 
   /// 개발용 토글(실패 시뮬레이션)에만 쓴다. 실서버 연결 시 null.
   final MockApiClient? mockApi;
@@ -46,7 +42,7 @@ class AppServices {
   static Future<AppServices> bootstrap() async {
     final prefs = await SharedPreferences.getInstance();
     final secure = await SecureStore.create();
-    final installId = await _installId(secure);
+    final installId = await _loadOrCreateInstallId(secure);
 
     final backend = MockBackend()..start();
     // TODO(W4): 서버가 생기면 HttpApiClient(baseUrl: ...)로 교체
@@ -66,9 +62,7 @@ class AppServices {
     unawaited(outbox.flush()); // 지난 실행에서 못 보낸 요청
 
     return AppServices(
-      secureStore: secure,
       backend: backend,
-      api: api,
       mockApi: mockApi,
       events: EventsRepository(api),
       fighters: FighterRepository(api),
@@ -79,18 +73,30 @@ class AppServices {
     );
   }
 
+  static const _installIdKey = 'install_id';
+
   /// 설치마다 한 번 만드는 기기 식별자 (로그인 대신 사용)
-  static Future<String> _installId(SecureStore secure) async {
-    final saved = await secure.read('install_id');
+  static Future<String> _loadOrCreateInstallId(SecureStore secure) async {
+    final saved = await secure.read(_installIdKey);
     if (saved != null) return saved;
-    final r = Random.secure();
-    final hex = List.generate(16, (_) => r.nextInt(256))
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
-    final id =
-        '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-    await secure.write('install_id', id);
+    final id = _randomUuid();
+    await secure.write(_installIdKey, id);
     return id;
+  }
+
+  /// 8-4-4-4-12 모양의 무작위 16진수 문자열
+  static String _randomUuid() {
+    final random = Random.secure();
+    final hex = List.generate(16, (_) => random.nextInt(256))
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return [
+      hex.substring(0, 8),
+      hex.substring(8, 12),
+      hex.substring(12, 16),
+      hex.substring(16, 20),
+      hex.substring(20),
+    ].join('-');
   }
 }
 

@@ -18,11 +18,11 @@ class MockApiClient implements ApiClient {
     this.backend, {
     this.latency = const Duration(milliseconds: 250),
     Random? random,
-  }) : _rand = random ?? Random();
+  }) : _random = random ?? Random();
 
   final MockBackend backend;
   final Duration latency;
-  final Random _rand;
+  final Random _random;
 
   /// 개발용: 구독 API가 이 확률로 503을 돌려준다 (이벤트 큐 재시도 확인용)
   double subscriptionFailureRate = 0;
@@ -33,100 +33,107 @@ class MockApiClient implements ApiClient {
   @override
   String? installId;
 
-  Future<void> _wait() => Future<void>.delayed(latency);
-
-  List<String> _segments(String path) =>
+  /// '/v1/events/e1?x=1' → ['v1', 'events', 'e1']
+  static List<String> _segments(String path) =>
       path.split('?').first.split('/').where((s) => s.isNotEmpty).toList();
+
+  /// 응답 지연을 흉내 내고 경로를 자른다
+  Future<List<String>> _receive(String path) async {
+    await Future<void>.delayed(latency);
+    return _segments(path);
+  }
+
+  static ApiException _notFound(String path) =>
+      ApiException(404, '없는 경로: $path');
 
   @override
   Future<Map<String, dynamic>> get(String path,
       {Map<String, String>? query}) async {
-    await _wait();
-    final s = _segments(path);
-    final q = query ?? const <String, String>{};
+    final segments = await _receive(path);
+    final params = query ?? const <String, String>{};
+    final resource = segments.length > 1 ? segments[1] : null;
+    final id = segments.length == 3 ? segments[2] : null;
 
-    if (s.length == 2 && s[1] == 'events') {
-      final past = q['status'] == 'past';
-      final list = backend.events
+    if (resource == 'events' && segments.length == 2) {
+      final past = params['status'] == 'past';
+      final events = backend.events
           .where((e) => past ? e.statusCode == 'final' : e.statusCode != 'final')
           .toList()
         ..sort((a, b) => past
             ? b.mainStart.compareTo(a.mainStart)
             : a.mainStart.compareTo(b.mainStart));
       return <String, dynamic>{
-        'events': list.map((e) => e.toSummaryJson()).toList(),
+        'events': events.map((e) => e.toSummaryJson()).toList(),
         'generatedAt': DateTime.now().toUtc().toIso8601String(),
       };
     }
 
-    if (s.length == 3 && s[1] == 'events') {
-      final e = backend.eventById(s[2]);
-      if (e == null) throw const ApiException(404, '대회를 찾을 수 없어요');
-      return e.toDetailJson();
+    if (resource == 'events' && id != null) {
+      final event = backend.eventById(id);
+      if (event == null) throw const ApiException(404, '대회를 찾을 수 없어요');
+      return event.toDetailJson();
     }
 
-    if (s.length == 2 && s[1] == 'fighters') {
-      final ids = q['ids'];
+    if (resource == 'fighters' && segments.length == 2) {
+      final ids = params['ids'];
       final fighters = ids != null
           ? ids
               .split(',')
-              .map((id) => backend.fighters[id])
+              .map((fighterId) => backend.fighters[fighterId])
               .whereType<MockFighter>()
               .toList()
-          : backend.searchFighters(q['q'] ?? '');
+          : backend.searchFighters(params['q'] ?? '');
       return <String, dynamic>{
         'fighters': fighters.map(backend.fighterJson).toList(),
       };
     }
 
-    if (s.length == 3 && s[1] == 'fighters') {
-      final f = backend.fighters[s[2]];
-      if (f == null) throw const ApiException(404, '선수를 찾을 수 없어요');
-      return backend.fighterJson(f);
+    if (resource == 'fighters' && id != null) {
+      final fighter = backend.fighters[id];
+      if (fighter == null) throw const ApiException(404, '선수를 찾을 수 없어요');
+      return backend.fighterJson(fighter);
     }
 
-    throw ApiException(404, '없는 경로: $path');
+    throw _notFound(path);
   }
 
   @override
   Future<Map<String, dynamic>> post(
       String path, Map<String, dynamic> body) async {
-    await _wait();
-    final s = _segments(path);
-    if (s.length == 2 && s[1] == 'devices') {
+    final segments = await _receive(path);
+    if (segments.length == 2 && segments[1] == 'devices') {
       return <String, dynamic>{'deviceId': installId, 'registered': true};
     }
-    throw ApiException(404, '없는 경로: $path');
+    throw _notFound(path);
   }
 
   @override
   Future<Map<String, dynamic>> put(
       String path, Map<String, dynamic> body) async {
-    await _wait();
-    final s = _segments(path);
-    if (s.length == 3 && s[1] == 'subscriptions') {
-      _maybeFail();
-      serverSubscriptions[s[2]] =
-          (body['alerts'] as List<dynamic>? ?? const []).cast<String>();
-      return <String, dynamic>{'fighterId': s[2], 'ok': true};
-    }
-    throw ApiException(404, '없는 경로: $path');
+    final fighterId = _subscriptionFighterId(await _receive(path));
+    if (fighterId == null) throw _notFound(path);
+    _failRandomly();
+    serverSubscriptions[fighterId] =
+        (body['alerts'] as List<dynamic>? ?? const []).cast<String>();
+    return <String, dynamic>{'fighterId': fighterId, 'ok': true};
   }
 
   @override
   Future<void> delete(String path) async {
-    await _wait();
-    final s = _segments(path);
-    if (s.length == 3 && s[1] == 'subscriptions') {
-      _maybeFail();
-      serverSubscriptions.remove(s[2]);
-      return;
-    }
-    throw ApiException(404, '없는 경로: $path');
+    final fighterId = _subscriptionFighterId(await _receive(path));
+    if (fighterId == null) throw _notFound(path);
+    _failRandomly();
+    serverSubscriptions.remove(fighterId);
   }
 
-  void _maybeFail() {
-    if (_rand.nextDouble() < subscriptionFailureRate) {
+  /// /v1/subscriptions/{fighterId} 이면 fighterId, 아니면 null
+  static String? _subscriptionFighterId(List<String> segments) =>
+      segments.length == 3 && segments[1] == 'subscriptions'
+          ? segments[2]
+          : null;
+
+  void _failRandomly() {
+    if (_random.nextDouble() < subscriptionFailureRate) {
       throw const ApiException(503, '서버가 잠시 응답하지 않아요');
     }
   }

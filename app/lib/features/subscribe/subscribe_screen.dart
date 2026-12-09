@@ -18,30 +18,35 @@ class SubscribeScreen extends StatefulWidget {
 }
 
 class _SubscribeScreenState extends State<SubscribeScreen> {
-  late final AppServices _s = AppScope.of(context);
+  static const _backLabel = '뒤로';
+
+  late final AppServices _services = AppScope.of(context);
   Fighter? _fighter;
   Object? _error;
-  late Set<AlertType> _alerts;
+
+  /// 화면에서 고른 알림 종류 (저장 전)
+  late Set<AlertType> _selectedAlerts;
   bool _saving = false;
 
-  bool get _alreadySubscribed => _s.subscriptions.isSubscribed(widget.fighterId);
+  bool get _alreadySubscribed =>
+      _services.subscriptions.isSubscribed(widget.fighterId);
 
   @override
   void initState() {
     super.initState();
-    _alerts = {
-      ...(_s.subscriptions[widget.fighterId]?.alerts ??
-          _s.settings.defaultAlerts)
+    _selectedAlerts = {
+      ...(_services.subscriptions[widget.fighterId]?.alerts ??
+          _services.settings.defaultAlerts)
     };
     _load();
   }
 
   Future<void> _load() async {
     try {
-      final f = await _s.fighters.byId(widget.fighterId);
+      final fighter = await _services.fighters.byId(widget.fighterId);
       if (!mounted) return;
       setState(() {
-        _fighter = f;
+        _fighter = fighter;
         _error = null;
       });
     } catch (e) {
@@ -50,40 +55,44 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     }
   }
 
-  void _toggle(AlertType t, bool on) {
+  void _setAlert(AlertType type, bool selected) {
     setState(() {
-      final next = {..._alerts};
-      if (on) {
-        next.add(t);
-      } else {
-        next.remove(t);
-      }
-      _alerts = next;
+      _selectedAlerts = selected
+          ? {..._selectedAlerts, type}
+          : ({..._selectedAlerts}..remove(type));
     });
   }
 
-  Future<void> _save(Fighter f) async {
+  /// 구독 목록을 바꾼 뒤 이 화면을 닫고 결과를 스낵바로 알린다
+  Future<void> _applyAndClose(
+      Future<void> Function() change, String doneMessage) async {
     final messenger = ScaffoldMessenger.of(context);
-    final nav = Navigator.of(context);
-    final wasSubscribed = _alreadySubscribed;
-    setState(() => _saving = true);
-    await _s.subscriptions
-        .upsert(fighterId: f.id, fighterName: f.nameKo, alerts: _alerts);
+    final navigator = Navigator.of(context);
+    await change();
     if (!mounted) return;
-    nav.pop();
-    messenger.showSnackBar(SnackBar(
-        content: Text(wasSubscribed
-            ? '${f.nameKo} 알림 설정을 저장했어요'
-            : '${f.nameKo} 선수를 구독했어요')));
+    navigator.pop();
+    messenger.showSnackBar(SnackBar(content: Text(doneMessage)));
   }
 
-  Future<void> _unsubscribe(Fighter f) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final nav = Navigator.of(context);
-    final ok = await showDialog<bool>(
+  Future<void> _save(Fighter fighter) {
+    final doneMessage = _alreadySubscribed
+        ? '${fighter.nameKo} 알림 설정을 저장했어요'
+        : '${fighter.nameKo} 선수를 구독했어요';
+    setState(() => _saving = true);
+    return _applyAndClose(
+      () => _services.subscriptions.upsert(
+          fighterId: fighter.id,
+          fighterName: fighter.nameKo,
+          alerts: _selectedAlerts),
+      doneMessage,
+    );
+  }
+
+  Future<void> _unsubscribe(Fighter fighter) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('${f.nameKo} 구독을 취소할까요?'),
+        title: Text('${fighter.nameKo} 구독을 취소할까요?'),
         content: const Text('이 선수의 경기 알림을 더 이상 받지 않아요.'),
         actions: [
           TextButton(
@@ -95,54 +104,39 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
         ],
       ),
     );
-    if (ok != true) return;
-    await _s.subscriptions.remove(f.id);
-    if (!mounted) return;
-    nav.pop();
-    messenger.showSnackBar(SnackBar(content: Text('${f.nameKo} 구독을 취소했어요')));
+    if (confirmed != true || !mounted) return;
+    await _applyAndClose(
+      () => _services.subscriptions.remove(fighter.id),
+      '${fighter.nameKo} 구독을 취소했어요',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final f = _fighter;
+    final fighter = _fighter;
     return Scaffold(
       body: SafeArea(
-        child: f == null
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(8, 4, 20, 0),
-                    child: BackLink(label: '뒤로'),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: _error != null
-                          ? ErrorRetry(onRetry: _load)
-                          : const CircularProgressIndicator(
-                              color: AppColors.ink),
-                    ),
-                  ),
-                ],
-              )
+        child: fighter == null
+            ? LoadingPageBody(
+                backLabel: _backLabel, error: _error, onRetry: _load)
             : Column(
                 children: [
-                  Expanded(child: _profile(f)),
-                  _sheet(f),
+                  Expanded(child: _fighterProfile(fighter)),
+                  _alertPicker(fighter),
                 ],
               ),
       ),
     );
   }
 
-  Widget _profile(Fighter f) {
-    final nb = f.nextBout;
+  Widget _fighterProfile(Fighter fighter) {
+    final nextBout = fighter.nextBout;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(8, 4, 20, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const BackLink(label: '뒤로'),
+          const BackLink(label: _backLabel),
           Padding(
             padding: const EdgeInsets.only(left: 12, top: 8),
             child: Column(
@@ -150,24 +144,23 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
               children: [
                 Row(
                   children: [
-                    AvatarPlaceholder(
-                        size: 72, label: f.nameKo.characters.first),
+                    AvatarPlaceholder(size: 72, name: fighter.nameKo),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(f.nameKo, style: AppText.h2),
-                          Text(f.nameEn, style: AppText.caption),
+                          Text(fighter.nameKo, style: AppText.h2),
+                          Text(fighter.nameEn, style: AppText.caption),
                           const SizedBox(height: 2),
-                          Text(f.profileLine, style: AppText.caption),
+                          Text(fighter.profileLine, style: AppText.caption),
                         ],
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 16),
-                if (nb == null)
+                if (nextBout == null)
                   const InfoBox('예정된 경기 없음 · 경기가 잡히면 알려 드려요')
                 else
                   Material(
@@ -177,7 +170,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                       borderRadius: BorderRadius.circular(12),
                       onTap: () => Navigator.pushNamed(context, Routes.card,
                           arguments: CardArgs(
-                              eventId: nb.eventId, highlightBoutId: nb.boutId)),
+                              eventId: nextBout.eventId,
+                              highlightBoutId: nextBout.boutId)),
                       child: Padding(
                         padding: const EdgeInsets.all(14),
                         child: Row(
@@ -187,11 +181,11 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                      '다음 경기: ${nb.eventName} ${nb.slotLabel} vs ${nb.opponentName}',
+                                      '다음 경기: ${nextBout.eventName} ${nextBout.slotLabel} vs ${nextBout.opponentName}',
                                       style: const TextStyle(fontSize: 14)),
                                   const SizedBox(height: 4),
                                   Text(
-                                      '${kstMonthDay(nb.mainStart)} 메인 카드 ${kstTime(nb.mainStart)} (KST)',
+                                      '${kstMonthDay(nextBout.mainStart)} 메인 카드 ${kstTime(nextBout.mainStart)} (KST)',
                                       style: AppText.small),
                                 ],
                               ),
@@ -211,9 +205,9 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     );
   }
 
-  Widget _sheet(Fighter f) {
-    final none = _alerts.isEmpty;
-    final notificationsOn = _s.settings.notificationsEnabled;
+  Widget _alertPicker(Fighter fighter) {
+    final noneSelected = _selectedAlerts.isEmpty;
+    final notificationsOn = _services.settings.notificationsEnabled;
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
       decoration: const BoxDecoration(
@@ -239,21 +233,21 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          Text('${f.nameKo} 경기, 언제 알려 드릴까요?',
+          Text('${fighter.nameKo} 경기, 언제 알려 드릴까요?',
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           const Text('여러 개 고를 수 있어요', style: AppText.caption),
           const SizedBox(height: 16),
-          for (final t in AlertType.values) ...[
+          for (final type in AlertType.values) ...[
             _AlertOption(
-              type: t,
-              checked: _alerts.contains(t),
-              recommended: t == AlertType.prevBoutEnded,
-              onChanged: (v) => _toggle(t, v),
+              type: type,
+              checked: _selectedAlerts.contains(type),
+              recommended: type == AlertType.prevBoutEnded,
+              onChanged: (selected) => _setAlert(type, selected),
             ),
             const SizedBox(height: 10),
           ],
-          if (none)
+          if (noneSelected)
             const Padding(
               padding: EdgeInsets.only(bottom: 8),
               child: Text('하나 이상 골라야 구독할 수 있어요', style: AppText.caption),
@@ -267,12 +261,12 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           const SizedBox(height: 6),
           PrimaryButton(
             label: _alreadySubscribed ? '저장하기' : '구독하기',
-            onPressed: none || _saving ? null : () => _save(f),
+            onPressed: noneSelected || _saving ? null : () => _save(fighter),
           ),
           if (_alreadySubscribed)
             Center(
               child: TextButton(
-                onPressed: _saving ? null : () => _unsubscribe(f),
+                onPressed: _saving ? null : () => _unsubscribe(fighter),
                 style: TextButton.styleFrom(foregroundColor: AppColors.sub),
                 child: const Text('구독 취소'),
               ),

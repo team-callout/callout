@@ -9,7 +9,7 @@ import '../../widgets/common.dart';
 class OnboardingScreen extends StatelessWidget {
   const OnboardingScreen({super.key});
 
-  static const _icons = {
+  static const _alertIcons = {
     AlertType.prevBoutEnded: Icons.flag_outlined,
     AlertType.walkout: Icons.directions_walk,
     AlertType.round1Start: Icons.sports_mma,
@@ -20,7 +20,7 @@ class OnboardingScreen extends StatelessWidget {
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+          padding: const EdgeInsets.all(24),
           child: Column(
             children: [
               Expanded(
@@ -47,8 +47,8 @@ class OnboardingScreen extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 18, height: 1.5)),
                       const SizedBox(height: 32),
-                      for (final t in AlertType.values) ...[
-                        _FeatureTile(icon: _icons[t]!, type: t),
+                      for (final type in AlertType.values) ...[
+                        _AlertTypeTile(icon: _alertIcons[type]!, type: type),
                         const SizedBox(height: 12),
                       ],
                     ],
@@ -71,8 +71,8 @@ class OnboardingScreen extends StatelessWidget {
   }
 }
 
-class _FeatureTile extends StatelessWidget {
-  const _FeatureTile({required this.icon, required this.type});
+class _AlertTypeTile extends StatelessWidget {
+  const _AlertTypeTile({required this.icon, required this.type});
   final IconData icon;
   final AlertType type;
 

@@ -15,8 +15,7 @@ class Subscription {
   final Set<AlertType> alerts;
   final DateTime updatedAt;
 
-  List<AlertType> get orderedAlerts =>
-      AlertType.values.where(alerts.contains).toList();
+  List<AlertType> get orderedAlerts => AlertType.inDisplayOrder(alerts);
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'fighterId': fighterId,
@@ -25,11 +24,12 @@ class Subscription {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
       };
 
-  factory Subscription.fromJson(Map<String, dynamic> j) => Subscription(
-        fighterId: j['fighterId'] as String,
-        fighterName: j['fighterName'] as String? ?? '',
-        alerts: AlertType.setFromCodes(j['alerts'] as List<dynamic>? ?? const []),
-        updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '') ??
+  factory Subscription.fromJson(Map<String, dynamic> json) => Subscription(
+        fighterId: json['fighterId'] as String,
+        fighterName: json['fighterName'] as String? ?? '',
+        alerts:
+            AlertType.setFromCodes(json['alerts'] as List<dynamic>? ?? const []),
+        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
             DateTime.now(),
       );
 }

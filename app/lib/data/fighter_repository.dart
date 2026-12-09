@@ -5,22 +5,21 @@ class FighterRepository {
   FighterRepository(this._api);
   final ApiClient _api;
 
-  Future<List<Fighter>> search(String query) async {
-    final json = await _api.get('/v1/fighters', query: {'q': query.trim()});
-    return _parseList(json);
-  }
+  Future<List<Fighter>> search(String query) =>
+      _getList({'q': query.trim()});
 
   Future<List<Fighter>> byIds(Iterable<String> ids) async {
     if (ids.isEmpty) return const [];
-    final json = await _api.get('/v1/fighters', query: {'ids': ids.join(',')});
-    return _parseList(json);
+    return _getList({'ids': ids.join(',')});
   }
 
   Future<Fighter> byId(String id) async =>
       Fighter.fromJson(await _api.get('/v1/fighters/$id'));
 
-  List<Fighter> _parseList(Map<String, dynamic> json) =>
-      (json['fighters'] as List<dynamic>)
-          .map((f) => Fighter.fromJson(f as Map<String, dynamic>))
-          .toList();
+  Future<List<Fighter>> _getList(Map<String, String> query) async {
+    final json = await _api.get('/v1/fighters', query: query);
+    return (json['fighters'] as List<dynamic>)
+        .map((fighter) => Fighter.fromJson(fighter as Map<String, dynamic>))
+        .toList();
+  }
 }

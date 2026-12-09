@@ -12,6 +12,12 @@ class AppColors {
   static const softer = Color(0xFFF7F7F7);
 }
 
+OutlineInputBorder _inputBorder(Color color, {double width = 1}) =>
+    OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: color, width: width),
+    );
+
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(seedColor: AppColors.ink).copyWith(
     primary: AppColors.ink,
@@ -38,18 +44,9 @@ ThemeData buildTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.dash),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.dash),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.ink, width: 1.5),
-      ),
+      border: _inputBorder(AppColors.dash),
+      enabledBorder: _inputBorder(AppColors.dash),
+      focusedBorder: _inputBorder(AppColors.ink, width: 1.5),
     ),
   );
 }
@@ -57,7 +54,6 @@ ThemeData buildTheme() {
 class AppText {
   static const h1 = TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: AppColors.ink);
   static const h2 = TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.ink);
-  static const body = TextStyle(fontSize: 15, color: AppColors.ink);
   static const caption = TextStyle(fontSize: 13, color: AppColors.sub, height: 1.5);
   static const small = TextStyle(fontSize: 12, color: AppColors.sub, height: 1.6);
 }

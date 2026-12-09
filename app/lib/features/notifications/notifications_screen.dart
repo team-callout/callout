@@ -26,11 +26,11 @@ class NotificationsScreen extends StatelessWidget {
               if (tray.isEmpty)
                 const EmptyState(
                     message: '아직 받은 알림이 없어요.\n선수를 구독하고 라이브 대회를 진행시켜 보세요.'),
-              for (final m in tray) ...[
+              for (final message in tray) ...[
                 PushCard(
-                  message: m,
-                  timeLabel: kstTime(m.receivedAt),
-                  onTap: () => push.open(m),
+                  message: message,
+                  timeLabel: kstTime(message.receivedAt),
+                  onTap: () => push.open(message),
                 ),
                 const SizedBox(height: 10),
               ],

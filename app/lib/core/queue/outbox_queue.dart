@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart';
+import '../storage/json_list_prefs.dart';
 
 /// 서버로 보낼 변경(구독 추가·수정·삭제)을 쌓아 두는 이벤트 큐.
 ///
@@ -15,10 +15,13 @@ import '../api/api_client.dart';
 /// - 5xx·네트워크 오류는 지수 백오프(2,4,8…최대 60초)로 다시 보낸다.
 class OutboxQueue extends ChangeNotifier {
   OutboxQueue(this._prefs, this._api) {
-    _load();
+    _items.addAll(_prefs.readJsonList(_storageKey, OutboxItem.fromJson));
   }
 
-  static const _key = 'outbox.v1';
+  static const _storageKey = 'outbox.v1';
+
+  /// API 오류가 아닌 예외(파싱 실패 등) 뒤 다시 보내기까지 기다리는 시간
+  static const _unexpectedErrorDelay = Duration(seconds: 10);
 
   final SharedPreferences _prefs;
   final ApiClient _api;
@@ -27,24 +30,10 @@ class OutboxQueue extends ChangeNotifier {
   Timer? _retryTimer;
 
   int get pendingCount => _items.length;
-  List<OutboxItem> get items => List.unmodifiable(_items);
   String? lastError;
 
-  void _load() {
-    final raw = _prefs.getString(_key);
-    if (raw == null) return;
-    try {
-      for (final e in jsonDecode(raw) as List<dynamic>) {
-        _items.add(OutboxItem.fromJson(e as Map<String, dynamic>));
-      }
-    } catch (e) {
-      debugPrint('이벤트 큐를 읽지 못해 비웠어요: $e');
-      _items.clear();
-    }
-  }
-
-  Future<void> _save() => _prefs.setString(
-      _key, jsonEncode(_items.map((i) => i.toJson()).toList()));
+  Future<void> _save() =>
+      _prefs.writeJsonList(_storageKey, _items.map((item) => item.toJson()));
 
   Future<void> enqueue({
     required String method,
@@ -52,15 +41,14 @@ class OutboxQueue extends ChangeNotifier {
     Map<String, dynamic>? body,
     required String coalesceKey,
   }) async {
-    _items.removeWhere((i) => i.coalesceKey == coalesceKey);
-    _items.add(OutboxItem(
-      id: '${DateTime.now().microsecondsSinceEpoch}',
-      method: method,
-      path: path,
-      body: body,
-      coalesceKey: coalesceKey,
-      createdAt: DateTime.now(),
-    ));
+    _items
+      ..removeWhere((item) => item.coalesceKey == coalesceKey)
+      ..add(OutboxItem(
+        method: method,
+        path: path,
+        body: body,
+        coalesceKey: coalesceKey,
+      ));
     notifyListeners();
     await _save();
     unawaited(flush());
@@ -78,21 +66,19 @@ class OutboxQueue extends ChangeNotifier {
           _items.remove(item); // 보내는 사이 새 요청으로 대체됐을 수 있어 identity로 제거
           lastError = null;
         } on ApiException catch (e) {
+          lastError = e.message;
           if (!e.isRetryable) {
             debugPrint('재시도하지 않는 오류라 버려요: $e');
             _items.remove(item);
-            lastError = e.message;
           } else {
             item.attempts += 1;
-            lastError = e.message;
-            final delay = Duration(seconds: min(60, 1 << min(item.attempts, 6)));
-            _retryTimer = Timer(delay, () => unawaited(flush()));
+            _scheduleRetry(_backoffFor(item.attempts));
             return;
           }
         } catch (e) {
           item.attempts += 1;
           lastError = '$e';
-          _retryTimer = Timer(const Duration(seconds: 10), () => unawaited(flush()));
+          _scheduleRetry(_unexpectedErrorDelay);
           return;
         } finally {
           notifyListeners();
@@ -104,12 +90,20 @@ class OutboxQueue extends ChangeNotifier {
     }
   }
 
+  /// 2, 4, 8 … 최대 60초
+  static Duration _backoffFor(int attempts) =>
+      Duration(seconds: min(60, 1 << min(attempts, 6)));
+
+  void _scheduleRetry(Duration delay) =>
+      _retryTimer = Timer(delay, () => unawaited(flush()));
+
   Future<void> _send(OutboxItem item) async {
+    final body = item.body ?? const <String, dynamic>{};
     switch (item.method) {
       case 'PUT':
-        await _api.put(item.path, item.body ?? const <String, dynamic>{});
+        await _api.put(item.path, body);
       case 'POST':
-        await _api.post(item.path, item.body ?? const <String, dynamic>{});
+        await _api.post(item.path, body);
       case 'DELETE':
         await _api.delete(item.path);
       default:
@@ -126,40 +120,32 @@ class OutboxQueue extends ChangeNotifier {
 
 class OutboxItem {
   OutboxItem({
-    required this.id,
     required this.method,
     required this.path,
     required this.body,
     required this.coalesceKey,
-    required this.createdAt,
     this.attempts = 0,
   });
 
-  final String id;
   final String method;
   final String path;
   final Map<String, dynamic>? body;
   final String coalesceKey;
-  final DateTime createdAt;
   int attempts;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
         'method': method,
         'path': path,
         'body': body,
         'coalesceKey': coalesceKey,
-        'createdAt': createdAt.toUtc().toIso8601String(),
         'attempts': attempts,
       };
 
-  factory OutboxItem.fromJson(Map<String, dynamic> j) => OutboxItem(
-        id: j['id'] as String,
-        method: j['method'] as String,
-        path: j['path'] as String,
-        body: j['body'] as Map<String, dynamic>?,
-        coalesceKey: j['coalesceKey'] as String,
-        createdAt: DateTime.parse(j['createdAt'] as String),
-        attempts: j['attempts'] as int? ?? 0,
+  factory OutboxItem.fromJson(Map<String, dynamic> json) => OutboxItem(
+        method: json['method'] as String,
+        path: json['path'] as String,
+        body: json['body'] as Map<String, dynamic>?,
+        coalesceKey: json['coalesceKey'] as String,
+        attempts: json['attempts'] as int? ?? 0,
       );
 }

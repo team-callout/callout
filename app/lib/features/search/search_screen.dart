@@ -18,13 +18,19 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  late final AppServices _s = AppScope.of(context);
-  final _controller = TextEditingController();
+  static const _debounceDelay = Duration(milliseconds: 250);
+
+  late final AppServices _services = AppScope.of(context);
+  final _queryController = TextEditingController();
   Timer? _debounce;
   List<Fighter>? _results;
   Object? _error;
-  int _seq = 0;
-  String _query = '';
+
+  /// 검색 요청 번호. 늦게 도착한 이전 검색 결과를 버리는 데 쓴다.
+  int _searchSeq = 0;
+
+  /// 지금 보이는 결과의 검색어 (공백 제거)
+  String _shownQuery = '';
 
   @override
   void initState() {
@@ -35,34 +41,37 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _controller.dispose();
+    _queryController.dispose();
     super.dispose();
   }
 
-  void _onChanged(String v) {
+  void _onQueryChanged(String query) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), () => _search(v));
+    _debounce = Timer(_debounceDelay, () => _search(query));
   }
 
-  Future<void> _search(String q) async {
-    final seq = ++_seq; // 늦게 도착한 이전 검색 결과는 버린다
+  Future<void> _search(String query) async {
+    final seq = ++_searchSeq;
     try {
-      final r = await _s.fighters.search(q);
-      if (!mounted || seq != _seq) return;
+      final results = await _services.fighters.search(query);
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
-        _results = r;
+        _results = results;
         _error = null;
-        _query = q.trim();
+        _shownQuery = query.trim();
       });
     } catch (e) {
-      if (!mounted || seq != _seq) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() => _error = e);
     }
   }
 
-  void _open(Fighter f) =>
-      Navigator.pushNamed(context, Routes.subscribe, arguments: f.id)
-          .then((_) => _search(_controller.text));
+  void _searchAgain() => _search(_queryController.text);
+
+  /// 구독 화면을 열고, 돌아오면 구독 여부가 바뀌었을 수 있어 다시 검색한다
+  void _openSubscribe(Fighter fighter) =>
+      Navigator.pushNamed(context, Routes.subscribe, arguments: fighter.id)
+          .then((_) => _searchAgain());
 
   @override
   Widget build(BuildContext context) {
@@ -71,33 +80,29 @@ class _SearchScreenState extends State<SearchScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('선수 찾기', style: AppText.h1),
-                const SizedBox(height: 16),
-                const Text('선수 이름 (한글·영문)', style: AppText.caption),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _controller,
-                  onChanged: _onChanged,
-                  onSubmitted: _search,
-                  textInputAction: TextInputAction.search,
-                  style: const TextStyle(fontSize: 16),
-                  decoration: const InputDecoration(
-                    hintText: '예: 김태풍, Kim',
-                    prefixIcon: Icon(Icons.search),
-                  ),
+          TabPageHeader(
+            title: '선수 찾기',
+            children: [
+              const SizedBox(height: 16),
+              const Text('선수 이름 (한글·영문)', style: AppText.caption),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _queryController,
+                onChanged: _onQueryChanged,
+                onSubmitted: _search,
+                textInputAction: TextInputAction.search,
+                style: const TextStyle(fontSize: 16),
+                decoration: const InputDecoration(
+                  hintText: '예: 김태풍, Kim',
+                  prefixIcon: Icon(Icons.search),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           Expanded(
             child: ListenableBuilder(
-              listenable: _s.subscriptions,
-              builder: (context, _) => _list(),
+              listenable: _services.subscriptions,
+              builder: (context, _) => _resultList(),
             ),
           ),
         ],
@@ -105,25 +110,25 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _list() {
+  Widget _resultList() {
     final results = _results;
     if (results == null) {
       return _error != null
-          ? ErrorRetry(onRetry: () => _search(_controller.text))
-          : const Center(child: CircularProgressIndicator(color: AppColors.ink));
+          ? ErrorRetry(onRetry: _searchAgain)
+          : const LoadingSpinner();
     }
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
       children: [
-        if (_query.isEmpty)
+        if (_shownQuery.isEmpty)
           const Padding(
             padding: EdgeInsets.only(top: 4, bottom: 4),
             child: Text('다가오는 경기가 있는 선수', style: AppText.small),
           ),
         if (results.isEmpty)
-          EmptyState(message: '"$_query"에 맞는 선수가 없어요'),
-        for (final f in results) _row(f),
+          EmptyState(message: '"$_shownQuery"에 맞는 선수가 없어요'),
+        for (final fighter in results) _fighterRow(fighter),
         const SizedBox(height: 12),
         const Text('ESPN 표기(영문)와 한글 이름 모두로 찾을 수 있어요. 한글 이름 매핑 방식은 미정이에요.',
             style: AppText.small),
@@ -131,14 +136,18 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _row(Fighter f) {
-    final subscribed = _s.subscriptions.isSubscribed(f.id);
-    final nb = f.nextBout;
-    final sub = nb == null
+  Widget _fighterRow(Fighter fighter) {
+    final subscribed = _services.subscriptions.isSubscribed(fighter.id);
+    final nextBout = fighter.nextBout;
+    final nextBoutText = nextBout == null
         ? '예정된 경기 없음'
-        : '다음 경기 ${kstMonthDayShort(nb.mainStart)}';
+        : '다음 경기 ${kstMonthDayShort(nextBout.mainStart)}';
+    final buttonShape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+    void open() => _openSubscribe(fighter);
+
     return InkWell(
-      onTap: () => _open(f),
+      onTap: open,
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: const BoxDecoration(
@@ -146,16 +155,17 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
         child: Row(
           children: [
-            AvatarPlaceholder(size: 44, label: f.nameKo.characters.first),
+            AvatarPlaceholder(size: 44, name: fighter.nameKo),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(f.nameKo,
+                  Text(fighter.nameKo,
                       style: const TextStyle(
                           fontSize: 15, fontWeight: FontWeight.w700)),
-                  Text('${f.nameEn} · ${f.weightClass} · $sub',
+                  Text(
+                      '${fighter.nameEn} · ${fighter.weightClass} · $nextBoutText',
                       style: AppText.small),
                 ],
               ),
@@ -165,21 +175,19 @@ class _SearchScreenState extends State<SearchScreen> {
               height: 40,
               child: subscribed
                   ? OutlinedButton(
-                      onPressed: () => _open(f),
+                      onPressed: open,
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.ink,
                         side: const BorderSide(color: AppColors.ink),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10)),
+                        shape: buttonShape,
                       ),
                       child: const Text('구독 중'),
                     )
                   : FilledButton(
-                      onPressed: () => _open(f),
+                      onPressed: open,
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.ink,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10)),
+                        shape: buttonShape,
                       ),
                       child: const Text('구독'),
                     ),

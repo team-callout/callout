@@ -31,17 +31,19 @@ enum AlertType {
   /// 구독 화면 설명
   final String subscribeHint;
 
-  static AlertType? fromCode(String code) {
-    for (final t in values) {
-      if (t.code == code) return t;
-    }
-    return null;
-  }
+  static AlertType? fromCode(String code) =>
+      values.where((type) => type.code == code).firstOrNull;
 
-  static Set<AlertType> setFromCodes(Iterable<dynamic> codes) =>
-      codes.map((c) => fromCode(c.toString())).whereType<AlertType>().toSet();
+  static Set<AlertType> setFromCodes(Iterable<dynamic> codes) => codes
+      .map((code) => fromCode(code.toString()))
+      .whereType<AlertType>()
+      .toSet();
 
-  /// 화면에 항상 같은 순서로 보이도록 enum 순서대로 정렬한 코드 목록
-  static List<String> codesOf(Set<AlertType> set) =>
-      values.where(set.contains).map((t) => t.code).toList();
+  /// 화면에 항상 같은 순서로 보이도록 enum 순서대로 정렬한다
+  static List<AlertType> inDisplayOrder(Set<AlertType> types) =>
+      values.where(types.contains).toList();
+
+  /// [inDisplayOrder] 순서의 코드 목록 (API·저장용)
+  static List<String> codesOf(Set<AlertType> types) =>
+      inDisplayOrder(types).map((type) => type.code).toList();
 }

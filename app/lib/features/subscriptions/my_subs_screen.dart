@@ -20,67 +20,79 @@ class MySubsScreen extends StatefulWidget {
 }
 
 class _MySubsScreenState extends State<MySubsScreen> {
-  late final AppServices _s = AppScope.of(context);
-  Map<String, Fighter> _fighters = {};
-  String _loadedKey = '';
+  late final AppServices _services = AppScope.of(context);
+
+  /// 구독한 선수의 최신 정보 (다음 경기 표시용)
+  Map<String, Fighter> _fightersById = {};
+
+  /// [_fightersById]를 받아 온 선수 id 목록 (정렬 후 쉼표로 이음)
+  String _loadedIdsKey = '';
   bool _loading = false;
 
   @override
   void initState() {
     super.initState();
-    _s.subscriptions.addListener(_onSubsChanged);
-    _fetchIfNeeded();
+    _services.subscriptions.addListener(_onSubscriptionsChanged);
+    _fetchFightersIfNeeded();
   }
 
   @override
   void dispose() {
-    _s.subscriptions.removeListener(_onSubsChanged);
+    _services.subscriptions.removeListener(_onSubscriptionsChanged);
     super.dispose();
   }
 
-  void _onSubsChanged() {
+  void _onSubscriptionsChanged() {
     if (!mounted) return;
     setState(() {});
-    _fetchIfNeeded();
+    _fetchFightersIfNeeded();
   }
 
-  String get _idsKey => (_s.subscriptions.fighterIds.toList()..sort()).join(',');
+  String get _subscribedIdsKey =>
+      (_services.subscriptions.fighterIds.toList()..sort()).join(',');
 
-  Future<void> _fetchIfNeeded({bool force = false}) async {
-    final key = _idsKey;
-    if (!force && key == _loadedKey) return;
-    _loadedKey = key;
-    if (key.isEmpty) {
-      if (mounted) setState(() => _fighters = {});
+  Future<void> _fetchFightersIfNeeded({bool force = false}) async {
+    final idsKey = _subscribedIdsKey;
+    if (!force && idsKey == _loadedIdsKey) return;
+    _loadedIdsKey = idsKey;
+    if (idsKey.isEmpty) {
+      if (mounted) setState(() => _fightersById = {});
       return;
     }
     if (mounted) setState(() => _loading = true);
     try {
-      final list = await _s.fighters.byIds(key.split(','));
-      if (!mounted || key != _loadedKey) return;
-      setState(() => _fighters = {for (final f in list) f.id: f});
+      final fighters = await _services.fighters.byIds(idsKey.split(','));
+      if (!mounted || idsKey != _loadedIdsKey) return;
+      setState(() =>
+          _fightersById = {for (final fighter in fighters) fighter.id: fighter});
     } catch (_) {
-      _loadedKey = ''; // 다음에 다시 시도
+      _loadedIdsKey = ''; // 다음에 다시 시도
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
+  DateTime? _nextBoutStart(Subscription sub) =>
+      _fightersById[sub.fighterId]?.nextBout?.mainStart;
+
+  /// 다음 경기가 빠른 순, 경기가 없으면 뒤로. 같으면 이름순.
+  List<Subscription> _sortedSubscriptions() {
+    final noBout = DateTime(9999);
+    return _services.subscriptions.all
+      ..sort((a, b) {
+        final byTime = (_nextBoutStart(a) ?? noBout)
+            .compareTo(_nextBoutStart(b) ?? noBout);
+        return byTime != 0 ? byTime : a.fighterName.compareTo(b.fighterName);
+      });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final subs = _s.subscriptions.all;
-    final far = DateTime(9999);
-    DateTime when(Subscription s) =>
-        _fighters[s.fighterId]?.nextBout?.mainStart ?? far;
-    subs.sort((a, b) {
-      final c = when(a).compareTo(when(b));
-      return c != 0 ? c : a.fighterName.compareTo(b.fighterName);
-    });
-
+    final subs = _sortedSubscriptions();
     final now = DateTime.now();
-    final thisWeek = subs.where((s) {
-      final t = _fighters[s.fighterId]?.nextBout?.mainStart;
-      return t != null && t.difference(now).inDays < 7;
+    final boutsThisWeek = subs.where((sub) {
+      final start = _nextBoutStart(sub);
+      return start != null && start.difference(now).inDays < 7;
     }).length;
 
     return SafeArea(
@@ -88,22 +100,18 @@ class _MySubsScreenState extends State<MySubsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('내 구독', style: AppText.h1),
-                const SizedBox(height: 6),
-                Text('구독한 선수 ${subs.length}명 · 이번 주 경기 ${thisWeek}건',
-                    style: AppText.caption),
-              ],
-            ),
+          TabPageHeader(
+            title: '내 구독',
+            children: [
+              const SizedBox(height: 6),
+              Text('구독한 선수 ${subs.length}명 · 이번 주 경기 ${boutsThisWeek}건',
+                  style: AppText.caption),
+            ],
           ),
           Expanded(
             child: RefreshIndicator(
               color: AppColors.ink,
-              onRefresh: () => _fetchIfNeeded(force: true),
+              onRefresh: () => _fetchFightersIfNeeded(force: true),
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
@@ -116,10 +124,10 @@ class _MySubsScreenState extends State<MySubsScreen> {
                         child: const Text('선수 찾기'),
                       ),
                     ),
-                  for (final s in subs) ...[
-                    _SubCard(
-                      sub: s,
-                      fighter: _fighters[s.fighterId],
+                  for (final sub in subs) ...[
+                    _SubscriptionCard(
+                      subscription: sub,
+                      fighter: _fightersById[sub.fighterId],
                       loading: _loading,
                     ),
                     const SizedBox(height: 12),
@@ -135,85 +143,70 @@ class _MySubsScreenState extends State<MySubsScreen> {
   }
 }
 
-class _SubCard extends StatelessWidget {
-  const _SubCard({required this.sub, required this.fighter, required this.loading});
+class _SubscriptionCard extends StatelessWidget {
+  const _SubscriptionCard(
+      {required this.subscription, required this.fighter, required this.loading});
 
-  final Subscription sub;
+  final Subscription subscription;
   final Fighter? fighter;
   final bool loading;
 
   @override
   Widget build(BuildContext context) {
-    final nb = fighter?.nextBout;
-    final String line;
-    if (nb != null) {
-      line = '${kstMonthDayShort(nb.mainStart)} ${nb.eventName} ${nb.slotLabel}';
+    final nextBout = fighter?.nextBout;
+    final String nextBoutLine;
+    if (nextBout != null) {
+      nextBoutLine =
+          '${kstMonthDayShort(nextBout.mainStart)} ${nextBout.eventName} ${nextBout.slotLabel}';
     } else if (fighter == null && loading) {
-      line = '불러오는 중…';
+      nextBoutLine = '불러오는 중…';
     } else {
-      line = '예정된 경기 없음 · 잡히면 알려 드려요';
+      nextBoutLine = '예정된 경기 없음 · 잡히면 알려 드려요';
     }
 
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: nb == null
-            ? null
-            : () => Navigator.pushNamed(context, Routes.card,
-                arguments:
-                    CardArgs(eventId: nb.eventId, highlightBoutId: nb.boutId)),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            border: Border.all(color: AppColors.line),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return OutlinedCard(
+      onTap: nextBout == null
+          ? null
+          : () => Navigator.pushNamed(context, Routes.card,
+              arguments: CardArgs(
+                  eventId: nextBout.eventId, highlightBoutId: nextBout.boutId)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  AvatarPlaceholder(
-                      size: 40,
-                      label: sub.fighterName.isEmpty
-                          ? null
-                          : sub.fighterName.characters.first),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(sub.fighterName,
-                            style: const TextStyle(
-                                fontSize: 15, fontWeight: FontWeight.w700)),
-                        Text(line, style: AppText.small),
-                      ],
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pushNamed(
-                        context, Routes.subscribe,
-                        arguments: sub.fighterId),
-                    style: TextButton.styleFrom(foregroundColor: AppColors.ink),
-                    child: const Text('편집',
-                        style: TextStyle(decoration: TextDecoration.underline)),
-                  ),
-                ],
+              AvatarPlaceholder(size: 40, name: subscription.fighterName),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(subscription.fighterName,
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700)),
+                    Text(nextBoutLine, style: AppText.small),
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final t in sub.orderedAlerts)
-                    Tag(t.label, style: TagStyle.strong),
-                ],
+              TextButton(
+                onPressed: () => Navigator.pushNamed(context, Routes.subscribe,
+                    arguments: subscription.fighterId),
+                style: TextButton.styleFrom(foregroundColor: AppColors.ink),
+                child: const Text('편집',
+                    style: TextStyle(decoration: TextDecoration.underline)),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final type in subscription.orderedAlerts)
+                Tag(type.label, style: TagStyle.strong),
+            ],
+          ),
+        ],
       ),
     );
   }

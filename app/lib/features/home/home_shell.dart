@@ -6,6 +6,9 @@ import '../search/search_screen.dart';
 import '../settings/settings_screen.dart';
 import '../subscriptions/my_subs_screen.dart';
 
+/// 하단 탭 순서. [HomeShell.initialTab]에 이 값의 index를 넘긴다.
+enum HomeTab { events, search, subscriptions, settings }
+
 /// 하단 탭: 일정(03) · 검색(06) · 내 구독(07) · 설정(08)
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, this.initialTab = 0});
@@ -16,19 +19,20 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  late int _index = widget.initialTab;
+  late int _tabIndex = widget.initialTab;
 
-  void _go(int i) => setState(() => _index = i);
+  void _selectTab(int index) => setState(() => _tabIndex = index);
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
-        index: _index,
+        index: _tabIndex,
         children: [
           const EventsScreen(),
           const SearchScreen(),
-          MySubsScreen(onFindFighters: () => _go(1)),
+          MySubsScreen(
+              onFindFighters: () => _selectTab(HomeTab.search.index)),
           const SettingsScreen(),
         ],
       ),
@@ -37,8 +41,8 @@ class _HomeShellState extends State<HomeShell> {
           border: Border(top: BorderSide(color: AppColors.line)),
         ),
         child: BottomNavigationBar(
-          currentIndex: _index,
-          onTap: _go,
+          currentIndex: _tabIndex,
+          onTap: _selectTab,
           type: BottomNavigationBarType.fixed,
           backgroundColor: Colors.white,
           elevation: 0,

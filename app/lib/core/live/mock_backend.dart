@@ -15,24 +15,37 @@ import 'bout_transition.dart';
 ///
 /// 실제 서버가 생기면 이 파일과 MockApiClient만 빠진다.
 class MockBackend extends ChangeNotifier {
-  MockBackend({Random? random}) : _rand = random ?? Random() {
-    _seed(DateTime.now());
+  MockBackend({Random? random}) : _random = random ?? Random() {
+    _seedMockData(DateTime.now());
   }
 
-  final Random _rand;
+  /// 한 라운드 길이(초)와 라운드 수
+  static const _roundSeconds = 300;
+  static const _rounds = 3;
+
+  /// tick 한 번에 흐르는 라운드 시간(초)
+  static const _secondsPerTick = 75;
+
+  /// tick마다 진행 중인 경기가 KO·서브미션으로 끝날 확률
+  static const _finishChancePerTick = 0.1;
+
+  /// 예정 경기가 입장(워크아웃) 단계를 거칠 확률. 나머지는 바로 1라운드 (정책 C 대상)
+  static const _walkoutChance = 0.75;
+
+  final Random _random;
   final Map<String, MockFighter> fighters = {};
   final List<MockEvent> events = [];
 
   final _transitions = StreamController<BoutTransition>.broadcast();
   Stream<BoutTransition> get transitions => _transitions.stream;
 
-  Timer? _timer;
-  Duration? _interval = const Duration(seconds: 6);
+  Timer? _tickTimer;
+  Duration? _tickInterval = const Duration(seconds: 6);
 
   /// 라이브 진행 간격. null이면 멈춤.
-  Duration? get interval => _interval;
-  set interval(Duration? value) {
-    _interval = value;
+  Duration? get tickInterval => _tickInterval;
+  set tickInterval(Duration? value) {
+    _tickInterval = value;
     _restartTimer();
     notifyListeners();
   }
@@ -40,102 +53,107 @@ class MockBackend extends ChangeNotifier {
   void start() => _restartTimer();
 
   void _restartTimer() {
-    _timer?.cancel();
-    _timer = null;
-    final i = _interval;
-    if (i != null) _timer = Timer.periodic(i, (_) => tick());
+    _tickTimer?.cancel();
+    final interval = _tickInterval;
+    _tickTimer =
+        interval == null ? null : Timer.periodic(interval, (_) => tick());
   }
 
   /// 목 데이터를 처음 상태로 되돌린다 (라이브 대회 다시 시작).
   void reset() {
     fighters.clear();
     events.clear();
-    _seed(DateTime.now());
+    _seedMockData(DateTime.now());
     notifyListeners();
   }
 
-  MockEvent? eventById(String id) {
-    for (final e in events) {
-      if (e.id == id) return e;
-    }
-    return null;
-  }
+  MockEvent? eventById(String id) =>
+      events.where((event) => event.id == id).firstOrNull;
 
   // ---------------------------------------------------------------------------
   // 라이브 진행
   // ---------------------------------------------------------------------------
 
+  /// 진행 중인 대회마다 지금 경기를 한 단계 진행시킨다.
   void tick() {
-    for (final ev in events) {
-      if (ev.statusCode != 'live') continue;
-      final order = ev.runningOrder;
-      final idx = order.indexWhere((b) => b.status != BoutStatus.finished);
-      if (idx < 0) continue;
-      final b = order[idx];
-      final next = idx + 1 < order.length ? order[idx + 1] : null;
+    for (final event in events) {
+      if (event.statusCode != 'live') continue;
+      final order = event.runningOrder;
+      final currentIndex =
+          order.indexWhere((bout) => bout.status != BoutStatus.finished);
+      if (currentIndex < 0) continue;
+      final current = order[currentIndex];
+      final next =
+          currentIndex + 1 < order.length ? order[currentIndex + 1] : null;
+      _advance(event, current, next);
+    }
+  }
 
-      switch (b.status) {
-        case BoutStatus.scheduled:
-          if (_rand.nextDouble() < 0.75) {
-            b.status = BoutStatus.walkout;
-            _emit(ev, b, BoutStage.walkout);
-          } else {
-            // 폴링 간격 사이에 입장이 끝나 버린 경우 (정책 C 대상)
-            _startRound1(b);
-            _emit(ev, b, BoutStage.round1Start, walkoutSkipped: true);
-          }
-        case BoutStatus.walkout:
-          _startRound1(b);
-          _emit(ev, b, BoutStage.round1Start);
-        case BoutStatus.live:
-          b.clockSec += 75;
-          if (_rand.nextDouble() < 0.1) {
-            b.clockSec = min(b.clockSec, 299);
-            _finish(b);
-          } else if (b.clockSec >= 300) {
-            if (b.round < 3) {
-              b.round += 1;
-              b.clockSec = 0;
-            } else {
-              b.clockSec = 300;
-              _finish(b, decision: true);
-            }
-          }
-          if (b.status == BoutStatus.finished) {
-            _emit(ev, b, BoutStage.boutEnded, next: next);
-          }
-        case BoutStatus.finished:
-          break;
+  void _advance(MockEvent event, MockBout bout, MockBout? next) {
+    switch (bout.status) {
+      case BoutStatus.scheduled:
+        if (_random.nextDouble() < _walkoutChance) {
+          bout.status = BoutStatus.walkout;
+          _emit(event, bout, BoutStage.walkout);
+        } else {
+          // 폴링 간격 사이에 입장이 끝나 버린 경우 (정책 C 대상)
+          _startRound1(bout);
+          _emit(event, bout, BoutStage.round1Start, walkoutSkipped: true);
+        }
+      case BoutStatus.walkout:
+        _startRound1(bout);
+        _emit(event, bout, BoutStage.round1Start);
+      case BoutStatus.live:
+        _runClock(bout);
+        if (bout.status == BoutStatus.finished) {
+          _emit(event, bout, BoutStage.boutEnded, nextBout: next);
+        }
+      case BoutStatus.finished:
+        break;
+    }
+  }
+
+  /// 라운드 시계를 돌리고, KO·서브미션이나 판정으로 경기를 끝낸다.
+  void _runClock(MockBout bout) {
+    bout.clockSec += _secondsPerTick;
+    if (_random.nextDouble() < _finishChancePerTick) {
+      bout.clockSec = min(bout.clockSec, _roundSeconds - 1);
+      _finish(bout);
+    } else if (bout.clockSec >= _roundSeconds) {
+      if (bout.round < _rounds) {
+        bout.round += 1;
+        bout.clockSec = 0;
+      } else {
+        bout.clockSec = _roundSeconds;
+        _finish(bout, byDecision: true);
       }
     }
   }
 
-  void _startRound1(MockBout b) {
-    b.status = BoutStatus.live;
-    b.round = 1;
-    b.clockSec = 0;
+  void _startRound1(MockBout bout) {
+    bout.status = BoutStatus.live;
+    bout.round = 1;
+    bout.clockSec = 0;
   }
 
-  void _finish(MockBout b, {bool decision = false}) {
-    b.status = BoutStatus.finished;
-    if (decision) {
-      b.result = '판정 · 3R 5:00';
+  void _finish(MockBout bout, {bool byDecision = false}) {
+    bout.status = BoutStatus.finished;
+    if (byDecision) {
+      bout.result = '판정 · 3R 5:00';
     } else {
-      final method = _rand.nextBool() ? 'KO/TKO' : '서브미션';
-      b.result = '$method · ${b.round}R ${clockText(b.clockSec)}';
+      final method = _random.nextBool() ? 'KO/TKO' : '서브미션';
+      bout.result = '$method · ${bout.round}R ${clockText(bout.clockSec)}';
     }
   }
 
-  void _emit(MockEvent ev, MockBout b, BoutStage stage,
-      {MockBout? next, bool walkoutSkipped = false}) {
+  void _emit(MockEvent event, MockBout bout, BoutStage stage,
+      {MockBout? nextBout, bool walkoutSkipped = false}) {
     _transitions.add(BoutTransition(
-      eventId: ev.id,
-      eventName: ev.name,
+      eventId: event.id,
       stage: stage,
-      bout: b.ref,
-      next: next?.ref,
+      bout: bout.ref,
+      nextBout: nextBout?.ref,
       walkoutSkipped: walkoutSkipped,
-      at: DateTime.now(),
     ));
   }
 
@@ -143,28 +161,29 @@ class MockBackend extends ChangeNotifier {
   // 선수 조회
   // ---------------------------------------------------------------------------
 
-  Map<String, dynamic> fighterJson(MockFighter f) => <String, dynamic>{
-        ...f.toJson(),
-        'nextBout': _nextBoutFor(f.id),
+  Map<String, dynamic> fighterJson(MockFighter fighter) => <String, dynamic>{
+        ...fighter.toJson(),
+        'nextBout': _nextBoutJson(fighter.id),
       };
 
-  Map<String, dynamic>? _nextBoutFor(String fighterId) {
-    final candidates = events.where((e) => e.statusCode != 'final').toList()
+  /// 끝나지 않은 대회 중 가장 이른 대회에서 이 선수가 뛸 경기
+  Map<String, dynamic>? _nextBoutJson(String fighterId) {
+    final upcoming = events.where((event) => event.statusCode != 'final').toList()
       ..sort((a, b) => a.mainStart.compareTo(b.mainStart));
-    for (final e in candidates) {
-      for (final b in e.bouts) {
-        if (b.status == BoutStatus.finished) continue;
-        if (b.red.id != fighterId && b.blue.id != fighterId) continue;
-        final opponent = b.red.id == fighterId ? b.blue : b.red;
+    for (final event in upcoming) {
+      for (final bout in event.bouts) {
+        if (bout.status == BoutStatus.finished || !bout.involves(fighterId)) {
+          continue;
+        }
         return <String, dynamic>{
-          'eventId': e.id,
-          'eventName': e.name,
-          'boutId': b.id,
-          'mainStart': e.mainStart.toUtc().toIso8601String(),
-          'segment': b.segment.code,
-          'order': b.order,
-          'isMainEvent': b.isMainEvent,
-          'opponentName': opponent.nameKo,
+          'eventId': event.id,
+          'eventName': event.name,
+          'boutId': bout.id,
+          'mainStart': event.mainStart.toUtc().toIso8601String(),
+          'segment': bout.segment.code,
+          'order': bout.order,
+          'isMainEvent': bout.isMainEvent,
+          'opponentName': bout.opponentOf(fighterId).nameKo,
         };
       }
     }
@@ -173,16 +192,19 @@ class MockBackend extends ChangeNotifier {
 
   /// 한글·영문 이름 모두로 찾는다. 빈 검색어면 다가오는 경기가 있는 선수.
   List<MockFighter> searchFighters(String query) {
-    String norm(String s) => s.toLowerCase().replaceAll(RegExp(r"[\s'.-]"), '');
-    final q = norm(query);
-    if (q.isEmpty) {
+    String normalize(String s) =>
+        s.toLowerCase().replaceAll(RegExp(r"[\s'.-]"), '');
+    final normalizedQuery = normalize(query);
+    if (normalizedQuery.isEmpty) {
       return fighters.values
-          .where((f) => _nextBoutFor(f.id) != null)
+          .where((fighter) => _nextBoutJson(fighter.id) != null)
           .take(20)
           .toList();
     }
     return fighters.values
-        .where((f) => norm(f.nameKo).contains(q) || norm(f.nameEn).contains(q))
+        .where((fighter) =>
+            normalize(fighter.nameKo).contains(normalizedQuery) ||
+            normalize(fighter.nameEn).contains(normalizedQuery))
         .toList();
   }
 
@@ -190,6 +212,7 @@ class MockBackend extends ChangeNotifier {
   // 목 데이터 (가상의 선수·대회)
   // ---------------------------------------------------------------------------
 
+  /// id, 한글 이름, 영문 이름, 체급, 전적
   static const _fighterTable = <List<String>>[
     ['f01', '김태풍', 'Taepoong Kim', '페더급', '18-3-0'],
     ['f02', '마커스 베일', 'Marcus Vale', '페더급', '21-4-0'],
@@ -229,21 +252,25 @@ class MockBackend extends ChangeNotifier {
     ['f36', '알렉세이 그롬', 'Aleksei Grom', '라이트급', '19-7-0'],
   ];
 
-  void _seed(DateTime now) {
-    for (final r in _fighterTable) {
-      fighters[r[0]] = MockFighter(
-          id: r[0], nameKo: r[1], nameEn: r[2], weightClass: r[3], record: r[4]);
+  void _seedMockData(DateTime now) {
+    for (final [id, nameKo, nameEn, weightClass, record] in _fighterTable) {
+      fighters[id] = MockFighter(
+          id: id,
+          nameKo: nameKo,
+          nameEn: nameEn,
+          weightClass: weightClass,
+          record: record);
     }
 
-    // 오늘 기준 n일 뒤 KST hh:mm
+    // 오늘 기준 n일 뒤 KST hh:00
     DateTime kstAt(int dayOffset, int hour) {
-      final k = toKst(now);
-      return DateTime.utc(k.year, k.month, k.day + dayOffset, hour)
+      final today = toKst(now);
+      return DateTime.utc(today.year, today.month, today.day + dayOffset, hour)
           .subtract(const Duration(hours: 9));
     }
 
-    // e1: 지금 진행 중인 대회
-    final e1 = _event(
+    // e1: 지금 진행 중인 대회. 앞 5경기는 끝났고 6번째 경기가 2라운드 진행 중
+    final liveEvent = _buildEvent(
       'e1',
       'UFC 331',
       now.subtract(const Duration(hours: 3)),
@@ -258,75 +285,84 @@ class MockBackend extends ChangeNotifier {
         ['f01', 'f02'],
       ],
     );
-    for (final b in e1.runningOrder.take(5)) {
-      _finishSeeded(b);
-    }
-    final live = e1.runningOrder[5];
-    live
+    final liveOrder = liveEvent.runningOrder;
+    liveOrder.take(5).forEach(_finishWithRandomResult);
+    liveOrder[5]
       ..status = BoutStatus.live
       ..round = 2
       ..clockSec = 132;
 
-    // e2: D-7, e3: D-14
-    final e2 = _event('e2', 'UFC Fight Night 274', kstAt(7, 4), kstAt(7, 7),
-        prelims: [['f25', 'f26'], ['f27', 'f28']],
-        mains: [['f07', 'f08'], ['f05', 'f06']]);
-    final e3 = _event('e3', 'UFC 332', kstAt(14, 8), kstAt(14, 11),
-        prelims: [['f29', 'f30'], ['f31', 'f32']],
-        mains: [['f33', 'f34'], ['f09', 'f10']]);
+    // 다가오는 대회: D-7, D-14
+    final upcoming = [
+      _buildEvent('e2', 'UFC Fight Night 274', kstAt(7, 4), kstAt(7, 7),
+          prelims: [['f25', 'f26'], ['f27', 'f28']],
+          mains: [['f07', 'f08'], ['f05', 'f06']]),
+      _buildEvent('e3', 'UFC 332', kstAt(14, 8), kstAt(14, 11),
+          prelims: [['f29', 'f30'], ['f31', 'f32']],
+          mains: [['f33', 'f34'], ['f09', 'f10']]),
+    ];
 
     // 지난 대회
-    final e4 = _event('e4', 'UFC 330', kstAt(-7, 8), kstAt(-7, 11),
-        prelims: [['f25', 'f27']], mains: [['f05', 'f28'], ['f35', 'f36']]);
-    final e5 = _event('e5', 'UFC Fight Night 272', kstAt(-21, 6), kstAt(-21, 9),
-        prelims: [['f09', 'f26']], mains: [['f01', 'f29'], ['f07', 'f30']]);
-    for (final b in [...e4.bouts, ...e5.bouts]) {
-      _finishSeeded(b);
+    final past = [
+      _buildEvent('e4', 'UFC 330', kstAt(-7, 8), kstAt(-7, 11),
+          prelims: [['f25', 'f27']], mains: [['f05', 'f28'], ['f35', 'f36']]),
+      _buildEvent(
+          'e5', 'UFC Fight Night 272', kstAt(-21, 6), kstAt(-21, 9),
+          prelims: [['f09', 'f26']], mains: [['f01', 'f29'], ['f07', 'f30']]),
+    ];
+    for (final event in past) {
+      event.bouts.forEach(_finishWithRandomResult);
     }
 
-    events.addAll([e1, e2, e3, e4, e5]);
+    events.addAll([liveEvent, ...upcoming, ...past]);
   }
 
-  MockEvent _event(String id, String name, DateTime? prelimStart,
-      DateTime mainStart,
-      {required List<List<String>> prelims,
-      required List<List<String>> mains}) {
-    final bouts = <MockBout>[
-      for (var i = 0; i < prelims.length; i++)
-        MockBout(
-          id: '$id-p${i + 1}',
-          segment: BoutSegment.prelim,
-          order: i + 1,
-          isMainEvent: false,
-          red: fighters[prelims[i][0]]!,
-          blue: fighters[prelims[i][1]]!,
-        ),
-      for (var i = 0; i < mains.length; i++)
-        MockBout(
-          id: '$id-m${i + 1}',
-          segment: BoutSegment.main,
-          order: i + 1,
-          isMainEvent: i == mains.length - 1,
-          red: fighters[mains[i][0]]!,
-          blue: fighters[mains[i][1]]!,
-        ),
-    ];
+  /// [prelims]·[mains]는 진행 순서대로 [레드 id, 블루 id] 쌍. 메인 카드 마지막 경기가 메인 이벤트.
+  MockEvent _buildEvent(
+    String id,
+    String name,
+    DateTime? prelimStart,
+    DateTime mainStart, {
+    required List<List<String>> prelims,
+    required List<List<String>> mains,
+  }) {
+    List<MockBout> buildBouts(
+        BoutSegment segment, String idPrefix, List<List<String>> pairs) {
+      return [
+        for (final (index, [redId, blueId]) in pairs.indexed)
+          MockBout(
+            id: '$id-$idPrefix${index + 1}',
+            segment: segment,
+            order: index + 1,
+            isMainEvent:
+                segment == BoutSegment.main && index == pairs.length - 1,
+            red: fighters[redId]!,
+            blue: fighters[blueId]!,
+          ),
+      ];
+    }
+
     return MockEvent(
-        id: id,
-        name: name,
-        prelimStart: prelimStart,
-        mainStart: mainStart,
-        bouts: bouts);
+      id: id,
+      name: name,
+      prelimStart: prelimStart,
+      mainStart: mainStart,
+      bouts: [
+        ...buildBouts(BoutSegment.prelim, 'p', prelims),
+        ...buildBouts(BoutSegment.main, 'm', mains),
+      ],
+    );
   }
 
-  void _finishSeeded(MockBout b) {
-    b.round = 1 + _rand.nextInt(3);
-    b.clockSec = 30 + _rand.nextInt(270);
-    if (b.round == 3 && _rand.nextBool()) {
-      b.clockSec = 300;
-      _finish(b, decision: true);
+  /// 시드 데이터용: 1~3라운드 중 아무 때나 끝난 경기로 만든다
+  void _finishWithRandomResult(MockBout bout) {
+    bout.round = 1 + _random.nextInt(_rounds);
+    bout.clockSec = 30 + _random.nextInt(270);
+    if (bout.round == _rounds && _random.nextBool()) {
+      bout.clockSec = _roundSeconds;
+      _finish(bout, byDecision: true);
     } else {
-      _finish(b);
+      _finish(bout);
     }
   }
 }
@@ -380,6 +416,9 @@ class MockBout {
   int clockSec = 0;
   String? result;
 
+  bool involves(String fighterId) => red.id == fighterId || blue.id == fighterId;
+  MockFighter opponentOf(String fighterId) => red.id == fighterId ? blue : red;
+
   BoutRef get ref => BoutRef(
         boutId: id,
         redId: red.id,
@@ -417,35 +456,31 @@ class MockEvent {
   final DateTime mainStart;
   final List<MockBout> bouts;
 
-  List<MockBout> get runningOrder {
-    int byOrder(MockBout a, MockBout b) => a.order.compareTo(b.order);
-    final p = bouts.where((b) => b.segment == BoutSegment.prelim).toList()
-      ..sort(byOrder);
-    final m = bouts.where((b) => b.segment == BoutSegment.main).toList()
-      ..sort(byOrder);
-    return [...p, ...m];
-  }
+  List<MockBout> get runningOrder => sortByRunningOrder(bouts,
+      segmentOf: (bout) => bout.segment, orderOf: (bout) => bout.order);
 
   MockBout get mainEvent =>
-      bouts.firstWhere((b) => b.isMainEvent, orElse: () => bouts.last);
+      bouts.firstWhere((bout) => bout.isMainEvent, orElse: () => bouts.last);
 
   /// upcoming | live | final
   String get statusCode {
-    if (bouts.every((b) => b.status == BoutStatus.finished)) return 'final';
-    if (bouts.any((b) => b.status != BoutStatus.scheduled)) return 'live';
+    if (bouts.every((bout) => bout.status == BoutStatus.finished)) {
+      return 'final';
+    }
+    if (bouts.any((bout) => bout.status != BoutStatus.scheduled)) return 'live';
     return 'upcoming';
   }
 
+  /// 진행 중인 대회에서 아직 끝나지 않은 첫 경기
   MockBout? get current {
     if (statusCode != 'live') return null;
-    for (final b in runningOrder) {
-      if (b.status != BoutStatus.finished) return b;
-    }
-    return null;
+    return runningOrder
+        .where((bout) => bout.status != BoutStatus.finished)
+        .firstOrNull;
   }
 
   Map<String, dynamic> toSummaryJson() {
-    final c = current;
+    final currentBout = current;
     return <String, dynamic>{
       'id': id,
       'name': name,
@@ -457,22 +492,24 @@ class MockEvent {
       'prelimStart': prelimStart?.toUtc().toIso8601String(),
       'mainStart': mainStart.toUtc().toIso8601String(),
       'status': statusCode,
-      'current': c == null
+      'current': currentBout == null
           ? null
           : <String, dynamic>{
-              'boutId': c.id,
-              'segment': c.segment.code,
-              'order': c.order,
-              'status': c.status.code,
-              'round': c.round,
-              'clock': c.clockSec,
+              'boutId': currentBout.id,
+              'segment': currentBout.segment.code,
+              'order': currentBout.order,
+              'status': currentBout.status.code,
+              'round': currentBout.round,
+              'clock': currentBout.clockSec,
             },
-      'fighterIds': [for (final b in bouts) ...[b.red.id, b.blue.id]],
+      'fighterIds': [
+        for (final bout in bouts) ...[bout.red.id, bout.blue.id]
+      ],
     };
   }
 
   Map<String, dynamic> toDetailJson() => <String, dynamic>{
         ...toSummaryJson(),
-        'bouts': bouts.map((b) => b.toJson()).toList(),
+        'bouts': bouts.map((bout) => bout.toJson()).toList(),
       };
 }

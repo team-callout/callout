@@ -16,18 +16,19 @@ class PermissionScreen extends StatefulWidget {
 class _PermissionScreenState extends State<PermissionScreen> {
   bool _busy = false;
 
-  Future<void> _finish({required bool allow}) async {
-    final s = AppScope.of(context);
-    final nav = Navigator.of(context);
+  /// 권한 선택을 저장하고 첫 실행을 끝낸 뒤 홈으로 간다
+  Future<void> _completeOnboarding({required bool allowNotifications}) async {
+    final services = AppScope.of(context);
+    final navigator = Navigator.of(context);
     setState(() => _busy = true);
-    if (allow) {
+    if (allowNotifications) {
       // TODO(W6): firebase_messaging requestPermission() 결과를 반영
-      await s.push.requestPermission();
+      await services.push.requestPermission();
     } else {
-      await s.settings.setNotificationsEnabled(false);
+      await services.settings.setNotificationsEnabled(false);
     }
-    await s.settings.setOnboarded(true);
-    nav.pushNamedAndRemoveUntil(Routes.home, (_) => false);
+    await services.settings.setOnboarded(true);
+    navigator.pushNamedAndRemoveUntil(Routes.home, (_) => false);
   }
 
   @override
@@ -57,7 +58,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
                             fontSize: 15, color: AppColors.sub, height: 1.6),
                       ),
                       const SizedBox(height: 24),
-                      const _Illustration(),
+                      const _LockScreenPreview(),
                       const SizedBox(height: 24),
                       const InfoBox(
                           '권한을 거절하면: 앱 안에서 일정과 진행 상황은 볼 수 있어요. 설정 화면에서 언제든 다시 켤 수 있어요.'),
@@ -68,13 +69,17 @@ class _PermissionScreenState extends State<PermissionScreen> {
               const SizedBox(height: 12),
               PrimaryButton(
                 label: '알림 허용하기',
-                onPressed: _busy ? null : () => _finish(allow: true),
+                onPressed: _busy
+                    ? null
+                    : () => _completeOnboarding(allowNotifications: true),
               ),
               const SizedBox(height: 4),
               SizedBox(
                 height: 44,
                 child: TextButton(
-                  onPressed: _busy ? null : () => _finish(allow: false),
+                  onPressed: _busy
+                      ? null
+                      : () => _completeOnboarding(allowNotifications: false),
                   style: TextButton.styleFrom(foregroundColor: AppColors.sub),
                   child: const Text('나중에'),
                 ),
@@ -88,8 +93,8 @@ class _PermissionScreenState extends State<PermissionScreen> {
 }
 
 /// 잠금 화면 알림 미리보기
-class _Illustration extends StatelessWidget {
-  const _Illustration();
+class _LockScreenPreview extends StatelessWidget {
+  const _LockScreenPreview();
 
   @override
   Widget build(BuildContext context) {

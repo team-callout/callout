@@ -10,6 +10,24 @@ enum BoutSegment {
 
   static BoutSegment fromCode(String code) =>
       code == 'prelim' ? BoutSegment.prelim : BoutSegment.main;
+
+  /// 실제 진행 순서에서 몇 번째 구간인지 (프렐림이 먼저)
+  int get runningRank => this == prelim ? 0 : 1;
+}
+
+/// 경기들을 실제 진행 순서(프렐림 → 메인 카드, 구간 안에서는 order)로 정렬한다.
+/// 앱 모델([Bout])과 목 서버 모델이 함께 쓴다.
+List<T> sortByRunningOrder<T>(
+  Iterable<T> bouts, {
+  required BoutSegment Function(T bout) segmentOf,
+  required int Function(T bout) orderOf,
+}) {
+  return bouts.toList()
+    ..sort((a, b) {
+      final bySegment =
+          segmentOf(a).runningRank.compareTo(segmentOf(b).runningRank);
+      return bySegment != 0 ? bySegment : orderOf(a).compareTo(orderOf(b));
+    });
 }
 
 /// 경기 상태. ESPN 상태를 Collector가 이 네 단계로 정규화한다고 가정.
@@ -23,7 +41,7 @@ enum BoutStatus {
   final String code;
 
   static BoutStatus fromCode(String code) => values.firstWhere(
-        (s) => s.code == code,
+        (status) => status.code == code,
         orElse: () => BoutStatus.scheduled,
       );
 
@@ -60,18 +78,17 @@ class Bout {
   final String? result;
 
   List<Fighter> get fighters => [red, blue];
-  bool involves(String fighterId) => red.id == fighterId || blue.id == fighterId;
 
-  factory Bout.fromJson(Map<String, dynamic> j) => Bout(
-        id: j['id'] as String,
-        segment: BoutSegment.fromCode(j['segment'] as String),
-        order: j['order'] as int,
-        isMainEvent: j['isMainEvent'] as bool? ?? false,
-        red: Fighter.fromJson(j['red'] as Map<String, dynamic>),
-        blue: Fighter.fromJson(j['blue'] as Map<String, dynamic>),
-        status: BoutStatus.fromCode(j['status'] as String),
-        round: j['round'] as int? ?? 0,
-        clockSec: j['clock'] as int? ?? 0,
-        result: j['result'] as String?,
+  factory Bout.fromJson(Map<String, dynamic> json) => Bout(
+        id: json['id'] as String,
+        segment: BoutSegment.fromCode(json['segment'] as String),
+        order: json['order'] as int,
+        isMainEvent: json['isMainEvent'] as bool? ?? false,
+        red: Fighter.fromJson(json['red'] as Map<String, dynamic>),
+        blue: Fighter.fromJson(json['blue'] as Map<String, dynamic>),
+        status: BoutStatus.fromCode(json['status'] as String),
+        round: json['round'] as int? ?? 0,
+        clockSec: json['clock'] as int? ?? 0,
+        result: json['result'] as String?,
       );
 }

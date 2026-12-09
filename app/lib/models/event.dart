@@ -43,13 +43,13 @@ class CurrentBout {
     };
   }
 
-  factory CurrentBout.fromJson(Map<String, dynamic> j) => CurrentBout(
-        boutId: j['boutId'] as String,
-        segment: BoutSegment.fromCode(j['segment'] as String),
-        order: j['order'] as int,
-        status: BoutStatus.fromCode(j['status'] as String),
-        round: j['round'] as int? ?? 0,
-        clockSec: j['clock'] as int? ?? 0,
+  factory CurrentBout.fromJson(Map<String, dynamic> json) => CurrentBout(
+        boutId: json['boutId'] as String,
+        segment: BoutSegment.fromCode(json['segment'] as String),
+        order: json['order'] as int,
+        status: BoutStatus.fromCode(json['status'] as String),
+        round: json['round'] as int? ?? 0,
+        clockSec: json['clock'] as int? ?? 0,
       );
 }
 
@@ -88,49 +88,44 @@ class UfcEvent {
 
   String get title => '$name · $redName vs $blueName';
 
+  bool get isLive => status == EventStatus.live;
+
+  /// 오늘(KST)부터 메인 카드 날짜까지 남은 날 수. 0 이하면 오늘이거나 지났다.
+  int get daysUntilMain => kstDayDiff(DateTime.now(), mainStart);
+
   /// 프렐림 12/6(토) 00:00 · 메인 카드 03:00 (KST)
   String get scheduleLine {
-    final p = prelimStart;
-    if (p == null) {
-      return '메인 카드 ${kstMonthDay(mainStart)} ${kstTime(mainStart)} (KST)';
-    }
-    final sameDay = kstDayDiff(p, mainStart) == 0;
-    final mainPart = sameDay
-        ? kstTime(mainStart)
-        : '${kstMonthDay(mainStart)} ${kstTime(mainStart)}';
-    return '프렐림 ${kstMonthDay(p)} ${kstTime(p)} · 메인 카드 $mainPart (KST)';
+    final prelim = prelimStart;
+    final mainDateTime = '${kstMonthDay(mainStart)} ${kstTime(mainStart)}';
+    if (prelim == null) return '메인 카드 $mainDateTime (KST)';
+
+    final sameDay = kstDayDiff(prelim, mainStart) == 0;
+    final mainPart = sameDay ? kstTime(mainStart) : mainDateTime;
+    return '프렐림 ${kstMonthDay(prelim)} ${kstTime(prelim)} · 메인 카드 $mainPart (KST)';
   }
 
   /// 프렐림 → 메인 카드 순서로 나열한 실제 진행 순서
-  List<Bout> get runningOrder {
-    int byOrder(Bout a, Bout b) => a.order.compareTo(b.order);
-    final p = bouts.where((b) => b.segment == BoutSegment.prelim).toList()
-      ..sort(byOrder);
-    final m = bouts.where((b) => b.segment == BoutSegment.main).toList()
-      ..sort(byOrder);
-    return [...p, ...m];
-  }
+  List<Bout> get runningOrder => sortByRunningOrder(bouts,
+      segmentOf: (bout) => bout.segment, orderOf: (bout) => bout.order);
 
-  factory UfcEvent.fromJson(Map<String, dynamic> j) {
-    final headline = j['headline'] as Map<String, dynamic>;
+  factory UfcEvent.fromJson(Map<String, dynamic> json) {
+    final headline = json['headline'] as Map<String, dynamic>;
+    final prelimStart = json['prelimStart'] as String?;
+    final current = json['current'] as Map<String, dynamic>?;
     return UfcEvent(
-      id: j['id'] as String,
-      name: j['name'] as String,
-      promotion: j['promotion'] as String? ?? 'UFC',
+      id: json['id'] as String,
+      name: json['name'] as String,
+      promotion: json['promotion'] as String? ?? 'UFC',
       redName: headline['red'] as String,
       blueName: headline['blue'] as String,
-      prelimStart: j['prelimStart'] == null
-          ? null
-          : DateTime.parse(j['prelimStart'] as String),
-      mainStart: DateTime.parse(j['mainStart'] as String),
-      status: EventStatus.fromCode(j['status'] as String),
-      current: j['current'] == null
-          ? null
-          : CurrentBout.fromJson(j['current'] as Map<String, dynamic>),
+      prelimStart: prelimStart == null ? null : DateTime.parse(prelimStart),
+      mainStart: DateTime.parse(json['mainStart'] as String),
+      status: EventStatus.fromCode(json['status'] as String),
+      current: current == null ? null : CurrentBout.fromJson(current),
       fighterIds:
-          (j['fighterIds'] as List<dynamic>? ?? const []).cast<String>(),
-      bouts: (j['bouts'] as List<dynamic>? ?? const [])
-          .map((b) => Bout.fromJson(b as Map<String, dynamic>))
+          (json['fighterIds'] as List<dynamic>? ?? const []).cast<String>(),
+      bouts: (json['bouts'] as List<dynamic>? ?? const [])
+          .map((bout) => Bout.fromJson(bout as Map<String, dynamic>))
           .toList(),
     );
   }

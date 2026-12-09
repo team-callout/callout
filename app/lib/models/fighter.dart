@@ -26,15 +26,15 @@ class NextBout {
   String get slotLabel =>
       isMainEvent ? '메인 이벤트' : '${segment.label} ${order}번째';
 
-  factory NextBout.fromJson(Map<String, dynamic> j) => NextBout(
-        eventId: j['eventId'] as String,
-        eventName: j['eventName'] as String,
-        boutId: j['boutId'] as String,
-        mainStart: DateTime.parse(j['mainStart'] as String),
-        segment: BoutSegment.fromCode(j['segment'] as String),
-        order: j['order'] as int,
-        isMainEvent: j['isMainEvent'] as bool? ?? false,
-        opponentName: j['opponentName'] as String,
+  factory NextBout.fromJson(Map<String, dynamic> json) => NextBout(
+        eventId: json['eventId'] as String,
+        eventName: json['eventName'] as String,
+        boutId: json['boutId'] as String,
+        mainStart: DateTime.parse(json['mainStart'] as String),
+        segment: BoutSegment.fromCode(json['segment'] as String),
+        order: json['order'] as int,
+        isMainEvent: json['isMainEvent'] as bool? ?? false,
+        opponentName: json['opponentName'] as String,
       );
 }
 
@@ -63,14 +63,15 @@ class Fighter {
 
   String get profileLine => '$weightClass · $record';
 
-  factory Fighter.fromJson(Map<String, dynamic> j) => Fighter(
-        id: j['id'] as String,
-        nameKo: j['nameKo'] as String,
-        nameEn: j['nameEn'] as String? ?? '',
-        weightClass: j['weightClass'] as String? ?? '',
-        record: j['record'] as String? ?? '',
-        nextBout: j['nextBout'] == null
-            ? null
-            : NextBout.fromJson(j['nextBout'] as Map<String, dynamic>),
-      );
+  factory Fighter.fromJson(Map<String, dynamic> json) {
+    final nextBout = json['nextBout'] as Map<String, dynamic>?;
+    return Fighter(
+      id: json['id'] as String,
+      nameKo: json['nameKo'] as String,
+      nameEn: json['nameEn'] as String? ?? '',
+      weightClass: json['weightClass'] as String? ?? '',
+      record: json['record'] as String? ?? '',
+      nextBout: nextBout == null ? null : NextBout.fromJson(nextBout),
+    );
+  }
 }

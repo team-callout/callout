@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../../core/app_scope.dart';
 import '../../core/router.dart';
 import '../../core/theme.dart';
-import '../../core/util/kst.dart';
 import '../../data/events_repository.dart';
 import '../../data/subscription_store.dart';
 import '../../models/event.dart';
@@ -20,37 +19,37 @@ class EventsScreen extends StatefulWidget {
 }
 
 class _EventsScreenState extends State<EventsScreen> {
-  late final AppServices _s = AppScope.of(context);
+  /// 진행 중인 대회가 보이는 동안 목록을 다시 받는 간격
+  static const _liveRefreshInterval = Duration(seconds: 10);
+
+  late final AppServices _services = AppScope.of(context);
   EventListTab _tab = EventListTab.upcoming;
   List<UfcEvent>? _events;
   Object? _error;
-  Timer? _poll;
+  Timer? _liveRefreshTimer;
 
   @override
   void initState() {
     super.initState();
     _load();
-    // 진행 중인 대회가 보이는 동안만 10초마다 갱신
-    _poll = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_events?.any((e) => e.status == EventStatus.live) ?? false) {
-        _load(force: true);
-      }
+    _liveRefreshTimer = Timer.periodic(_liveRefreshInterval, (_) {
+      if (_events?.any((event) => event.isLive) ?? false) _load(force: true);
     });
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _liveRefreshTimer?.cancel();
     super.dispose();
   }
 
   Future<void> _load({bool force = false}) async {
     final tab = _tab;
     try {
-      final list = await _s.events.list(tab, force: force);
+      final events = await _services.events.list(tab, force: force);
       if (!mounted || tab != _tab) return;
       setState(() {
-        _events = list;
+        _events = events;
         _error = null;
       });
     } catch (e) {
@@ -59,11 +58,11 @@ class _EventsScreenState extends State<EventsScreen> {
     }
   }
 
-  void _switchTab(EventListTab t) {
-    if (t == _tab) return;
+  void _switchTab(EventListTab tab) {
+    if (tab == _tab) return;
     setState(() {
-      _tab = t;
-      _events = _s.events.peek(t);
+      _tab = tab;
+      _events = _services.events.peek(tab);
       _error = null;
     });
     _load();
@@ -76,34 +75,26 @@ class _EventsScreenState extends State<EventsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('대회 일정', style: AppText.h1),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    _Pill('다가오는 대회',
-                        selected: _tab == EventListTab.upcoming,
-                        onTap: () => _switchTab(EventListTab.upcoming)),
-                    const SizedBox(width: 8),
-                    _Pill('지난 대회',
-                        selected: _tab == EventListTab.past,
-                        onTap: () => _switchTab(EventListTab.past)),
-                  ],
-                ),
-              ],
-            ),
+          TabPageHeader(
+            title: '대회 일정',
+            children: [
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  _tabPill('다가오는 대회', EventListTab.upcoming),
+                  const SizedBox(width: 8),
+                  _tabPill('지난 대회', EventListTab.past),
+                ],
+              ),
+            ],
           ),
           Expanded(
             child: RefreshIndicator(
               color: AppColors.ink,
               onRefresh: () => _load(force: true),
               child: ListenableBuilder(
-                listenable: _s.subscriptions,
-                builder: (context, _) => _buildList(_s.subscriptions),
+                listenable: _services.subscriptions,
+                builder: (context, _) => _eventList(_services.subscriptions),
               ),
             ),
           ),
@@ -112,13 +103,17 @@ class _EventsScreenState extends State<EventsScreen> {
     );
   }
 
-  Widget _buildList(SubscriptionStore subs) {
+  Widget _tabPill(String label, EventListTab tab) => _FilterPill(label,
+      selected: _tab == tab, onTap: () => _switchTab(tab));
+
+  Widget _eventList(SubscriptionStore subscriptions) {
     final events = _events;
     if (events == null) {
       if (_error != null) {
-        return ListView(children: [ErrorRetry(onRetry: () => _load(force: true))]);
+        return ListView(
+            children: [ErrorRetry(onRetry: () => _load(force: true))]);
       }
-      return const Center(child: CircularProgressIndicator(color: AppColors.ink));
+      return const LoadingSpinner();
     }
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -129,12 +124,13 @@ class _EventsScreenState extends State<EventsScreen> {
               message: _tab == EventListTab.upcoming
                   ? '예정된 대회가 아직 없어요'
                   : '지난 대회가 없어요'),
-        for (final e in events) ...[
+        for (final event in events) ...[
           _EventCard(
-            event: e,
-            subscribedCount: e.fighterIds.where(subs.isSubscribed).length,
+            event: event,
+            subscribedCount:
+                event.fighterIds.where(subscriptions.isSubscribed).length,
             onTap: () => Navigator.pushNamed(context, Routes.card,
-                arguments: CardArgs(eventId: e.id)),
+                arguments: CardArgs(eventId: event.id)),
           ),
           const SizedBox(height: 12),
         ],
@@ -145,8 +141,8 @@ class _EventsScreenState extends State<EventsScreen> {
   }
 }
 
-class _Pill extends StatelessWidget {
-  const _Pill(this.label, {required this.selected, required this.onTap});
+class _FilterPill extends StatelessWidget {
+  const _FilterPill(this.label, {required this.selected, required this.onTap});
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -181,69 +177,60 @@ class _EventCard extends StatelessWidget {
   final int subscribedCount;
   final VoidCallback onTap;
 
-  @override
-  Widget build(BuildContext context) {
-    final live = event.status == EventStatus.live;
-    final days = kstDayDiff(DateTime.now(), event.mainStart);
-
-    final Tag badge = switch (event.status) {
+  Tag get _statusTag {
+    final days = event.daysUntilMain;
+    return switch (event.status) {
       EventStatus.live => const Tag('진행 중', style: TagStyle.filled),
       EventStatus.finished => const Tag('종료', style: TagStyle.soft),
       EventStatus.upcoming =>
         Tag(days <= 0 ? 'D-DAY' : 'D-$days', style: TagStyle.soft),
     };
+  }
 
-    final subsText = switch (event.status) {
-      EventStatus.finished => subscribedCount > 0
-          ? '내 구독 선수 ${subscribedCount}명 출전했어요'
-          : '경기 결과 보기',
-      _ => subscribedCount > 0 ? '내 구독 선수 ${subscribedCount}명 출전' : '구독 선수 출전 없음',
+  String get _statusLine {
+    final hasSubscribed = subscribedCount > 0;
+    final subscriptionText = switch (event.status) {
+      EventStatus.finished =>
+        hasSubscribed ? '내 구독 선수 ${subscribedCount}명 출전했어요' : '경기 결과 보기',
+      _ => hasSubscribed ? '내 구독 선수 ${subscribedCount}명 출전' : '구독 선수 출전 없음',
     };
     final current = event.current;
-    final statusLine =
-        live && current != null ? '${current.describe()} · $subsText' : subsText;
+    return event.isLive && current != null
+        ? '${current.describe()} · $subscriptionText'
+        : subscriptionText;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final live = event.isLive;
     final emphasize = live || subscribedCount > 0;
 
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-                color: live ? AppColors.ink : AppColors.line,
-                width: live ? 2 : 1),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return OutlinedCard(
+      onTap: onTap,
+      borderColor: live ? AppColors.ink : AppColors.line,
+      borderWidth: live ? 2 : 1,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  badge,
-                  Text(event.promotion, style: AppText.small),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(event.title,
-                  style: const TextStyle(
-                      fontSize: 17, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Text(event.scheduleLine, style: AppText.caption),
-              const SizedBox(height: 6),
-              Text(statusLine,
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight:
-                          emphasize ? FontWeight.w500 : FontWeight.w400,
-                      color: emphasize ? AppColors.ink : AppColors.sub)),
+              _statusTag,
+              Text(event.promotion, style: AppText.small),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          Text(event.title,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(event.scheduleLine, style: AppText.caption),
+          const SizedBox(height: 6),
+          Text(_statusLine,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: emphasize ? FontWeight.w500 : FontWeight.w400,
+                  color: emphasize ? AppColors.ink : AppColors.sub)),
+        ],
       ),
     );
   }

@@ -18,24 +18,26 @@ class PushBannerHost extends StatefulWidget {
 }
 
 class _PushBannerHostState extends State<PushBannerHost> {
-  StreamSubscription<PushMessage>? _sub;
+  static const _visibleDuration = Duration(seconds: 5);
+
+  StreamSubscription<PushMessage>? _bannerSub;
   Timer? _hideTimer;
-  PushMessage? _current;
+  PushMessage? _shown;
   bool _visible = false;
 
   @override
   void initState() {
     super.initState();
-    _sub = widget.push.banners.listen(_show);
+    _bannerSub = widget.push.banners.listen(_show);
   }
 
-  void _show(PushMessage m) {
+  void _show(PushMessage message) {
     _hideTimer?.cancel();
     setState(() {
-      _current = m;
+      _shown = message;
       _visible = true;
     });
-    _hideTimer = Timer(const Duration(seconds: 5), _hide);
+    _hideTimer = Timer(_visibleDuration, _hide);
   }
 
   void _hide() {
@@ -46,13 +48,13 @@ class _PushBannerHostState extends State<PushBannerHost> {
   @override
   void dispose() {
     _hideTimer?.cancel();
-    _sub?.cancel();
+    _bannerSub?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final m = _current;
+    final message = _shown;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -72,17 +74,17 @@ class _PushBannerHostState extends State<PushBannerHost> {
                 child: AnimatedOpacity(
                   opacity: _visible ? 1 : 0,
                   duration: const Duration(milliseconds: 200),
-                  child: m == null
+                  child: message == null
                       ? const SizedBox.shrink()
                       : Padding(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                           child: GestureDetector(
                             onVerticalDragEnd: (_) => _hide(),
                             child: PushCard(
-                              message: m,
+                              message: message,
                               onTap: () {
                                 _hide();
-                                widget.push.open(m);
+                                widget.push.open(message);
                               },
                             ),
                           ),
