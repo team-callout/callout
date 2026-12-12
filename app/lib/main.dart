@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'app.dart';
 import 'core/app_scope.dart';
+import 'core/push/fcm_handler.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,6 +20,9 @@ Future<void> main() async {
 Future<void> _initFirebase() async {
   try {
     await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(firebaseBackgroundHandler);
+    FirebaseMessaging.onMessage
+        .listen((message) => handleIncomingPush(message, appState: 'foreground'));
     final messaging = FirebaseMessaging.instance;
     if (kDebugMode) {
       // 등록이 끝나면 FID(Firebase Installation ID)가 온다. 서버는 이 값으로 보낸다.

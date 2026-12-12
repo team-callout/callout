@@ -59,7 +59,12 @@ class PushService extends ChangeNotifier {
   /// 최신순
   List<PushMessage> get tray => _tray.values.toList().reversed.toList();
 
+  /// 실제 푸시 테스트 빌드(--dart-define=PUSH_TEST=true)인지.
+  /// 켜면 목 서버의 가짜 알림을 끈다. 실제 푸시와 섞이면 기록을 해석하기 어렵다.
+  static const pushTest = bool.fromEnvironment('PUSH_TEST');
+
   void start() {
+    if (pushTest) return;
     _transitionSub ??= backend.transitions.listen(_onTransition);
   }
 
