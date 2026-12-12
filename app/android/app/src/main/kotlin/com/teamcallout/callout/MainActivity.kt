@@ -1,4 +1,4 @@
-package com.callout.callout
+package com.teamcallout.callout
 
 import io.flutter.embedding.android.FlutterActivity
 
