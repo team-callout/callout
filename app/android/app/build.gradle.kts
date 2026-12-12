@@ -7,12 +7,15 @@ plugins {
 
 android {
     namespace = "com.teamcallout.callout"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications와 androidx.core 1.19가 37 이상을 요구
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // flutter_local_notifications가 java.time API를 쓰므로 필요
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -47,4 +50,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
