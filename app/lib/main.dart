@@ -24,10 +24,11 @@ Future<void> _initFirebase() async {
     FirebaseMessaging.onMessage
         .listen((message) => handleIncomingPush(message, appState: 'foreground'));
     final messaging = FirebaseMessaging.instance;
-    if (kDebugMode) {
-      // 등록이 끝나면 FID(Firebase Installation ID)가 온다. 서버는 이 값으로 보낸다.
-      messaging.onRegistered.listen((fid) => debugPrint('FCM FID: $fid'));
-    }
+    // 등록이 끝나면 FID(Firebase Installation ID)가 온다. 서버는 이 값으로 보낸다.
+    messaging.onRegistered.listen((fid) {
+      currentFid.value = fid;
+      if (kDebugMode) debugPrint('FCM FID: $fid');
+    });
     await messaging.register();
   } catch (e) {
     debugPrint('Firebase 초기화 실패: $e');

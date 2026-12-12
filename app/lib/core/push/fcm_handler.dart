@@ -20,6 +20,13 @@ import 'push_service.dart';
 
 const alertLogFileName = 'alert_log.jsonl';
 
+/// 최근에 받은 FID. 서버는 이 값으로 보낸다. (main 격리에서만 채워진다)
+final currentFid = ValueNotifier<String?>(null);
+
+/// 이 격리에서 기록 파일에 줄을 쓸 때마다 1씩 오른다. 화면 새로 고침용.
+/// 백그라운드 격리가 쓴 줄은 여기 반영되지 않는다.
+final alertLogVersion = ValueNotifier<int>(0);
+
 /// 서버가 data에 넣어 보내는 값 중 기록 파일에 그대로 옮기는 키
 const _passThroughKeys = [
   'run_id',
@@ -93,7 +100,18 @@ Future<void> appendAlertLog(Map<String, Object?> line) async {
   final file = await alertLogFile();
   await file.writeAsString('${jsonEncode(line)}\n',
       mode: FileMode.append, flush: true);
+  alertLogVersion.value++;
 }
+
+/// 기록 파일에는 남기지 않는 시험 알림. 채널과 권한이 동작하는지 확인용.
+Future<void> showLocalTestNotification() => _showNotification({
+      'title': '시험 알림',
+      'body': '채널과 권한이 정상이에요 (${_iso(DateTime.now())})',
+      'outbox_id': 'local-test',
+    });
+
+/// 기록 파일 이름에 붙일 기기 모델
+Future<String?> loadDeviceModel() async => (await _DeviceInfo.load()).model;
 
 Future<void> _showNotification(Map<String, dynamic> data) async {
   final plugin = FlutterLocalNotificationsPlugin();

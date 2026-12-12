@@ -5,6 +5,7 @@ import '../../core/router.dart';
 import '../../core/theme.dart';
 import '../../models/alert_type.dart';
 import '../../widgets/common.dart';
+import 'push_test_section.dart';
 
 /// 켜진 스위치 색 (설정 화면의 모든 스위치가 같이 쓴다)
 const _switchThumbOn = Colors.white;
@@ -123,6 +124,8 @@ class SettingsScreen extends StatelessWidget {
                   style: AppText.small),
               const SectionTitle('개발용 도구 (목 데이터)'),
               _DevTools(services: services),
+              const SectionTitle('12/13 테스트'),
+              const PushTestSection(),
             ],
           );
         },
