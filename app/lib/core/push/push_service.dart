@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../../data/settings_store.dart';
 import '../../data/subscription_store.dart';
@@ -26,6 +27,20 @@ class PushService extends ChangeNotifier {
 
   static const _pushTokenKey = 'push_token';
 
+  /// 경기 알림 채널. 헤드업으로 뜨도록 중요도 높음, 소리·진동 켬.
+  /// 채널 설정은 한 번 만들면 앱에서 바꿀 수 없으니(사용자만 바꿀 수 있음)
+  /// 바꿔야 하면 id를 새로 정해야 한다.
+  static const boutAlertsChannel = AndroidNotificationChannel(
+    'bout_alerts',
+    '경기 알림',
+    description: '구독한 선수의 경기가 다가오면 알려 드려요',
+    importance: Importance.high,
+    playSound: true,
+    enableVibration: true,
+  );
+
+  final _local = FlutterLocalNotificationsPlugin();
+
   final MockBackend backend;
   final SubscriptionStore subscriptions;
   final SettingsStore settings;
@@ -48,10 +63,59 @@ class PushService extends ChangeNotifier {
     _transitionSub ??= backend.transitions.listen(_onTransition);
   }
 
-  /// 알림 권한 요청. 실제로는 firebase_messaging.requestPermission() 결과를 쓴다.
+  /// 로컬 알림 플러그인을 준비하고 Android 알림 채널을 만든다. 앱 시작 시 한 번.
+  /// 권한 창은 여기서 띄우지 않는다. 권한 화면에서 [requestPermission]으로 요청한다.
+  Future<void> init() async {
+    try {
+      await _local.initialize(
+        settings: const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          iOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestSoundPermission: false,
+            requestBadgePermission: false,
+          ),
+        ),
+      );
+      await _local
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(boutAlertsChannel);
+    } catch (e) {
+      debugPrint('로컬 알림 초기화 실패: $e');
+    }
+  }
+
+  /// OS 알림 권한 창을 띄우고(Android 13+는 POST_NOTIFICATIONS) 결과를 설정에 저장한다.
+  /// 이미 거절해서 창이 더 뜨지 않으면 false가 돌아온다.
   Future<bool> requestPermission() async {
-    await settings.setNotificationsEnabled(true);
-    return true;
+    final granted = await _requestOsPermission();
+    await settings.setNotificationsEnabled(granted);
+    return granted;
+  }
+
+  Future<bool> _requestOsPermission() async {
+    try {
+      switch (defaultTargetPlatform) {
+        case TargetPlatform.android:
+          return await _local
+                  .resolvePlatformSpecificImplementation<
+                      AndroidFlutterLocalNotificationsPlugin>()
+                  ?.requestNotificationsPermission() ??
+              false;
+        case TargetPlatform.iOS:
+          return await _local
+                  .resolvePlatformSpecificImplementation<
+                      IOSFlutterLocalNotificationsPlugin>()
+                  ?.requestPermissions(alert: true, sound: true, badge: true) ??
+              false;
+        default:
+          return true;
+      }
+    } catch (e) {
+      debugPrint('알림 권한 요청 실패: $e');
+      return false;
+    }
   }
 
   /// 푸시 토큰을 보안 저장소에 두고 서버에 기기를 등록한다.

@@ -22,7 +22,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
     final navigator = Navigator.of(context);
     setState(() => _busy = true);
     if (allowNotifications) {
-      // TODO(W6): firebase_messaging requestPermission() 결과를 반영
+      // OS 권한 창 결과가 설정에 저장된다. 거절해도 온보딩은 끝낸다.
       await services.push.requestPermission();
     } else {
       await services.settings.setNotificationsEnabled(false);

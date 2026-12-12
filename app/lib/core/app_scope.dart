@@ -57,6 +57,7 @@ class AppServices {
       subscriptions: subscriptions,
       settings: settings,
     )..start();
+    await push.init(); // 알림 채널 생성
 
     unawaited(push.register(api, secure));
     unawaited(outbox.flush()); // 지난 실행에서 못 보낸 요청
