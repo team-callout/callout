@@ -34,7 +34,7 @@ const _passThroughKeys = [
   'attempt_no',
   'alert_type',
   'trigger_received_at',
-  'requested_started_at',
+  'request_started_at',
 ];
 
 /// 백그라운드·종료·화면 꺼짐 상태의 진입점. 최상위 함수여야 한다.
