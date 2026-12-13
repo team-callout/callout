@@ -33,8 +33,8 @@ const _passThroughKeys = [
   'outbox_id',
   'attempt_no',
   'alert_type',
-  'espn_received_at',
-  'fcm_requested_at',
+  'trigger_received_at',
+  'requested_started_at',
 ];
 
 /// 백그라운드·종료·화면 꺼짐 상태의 진입점. 최상위 함수여야 한다.
